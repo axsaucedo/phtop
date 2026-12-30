@@ -1,6 +1,7 @@
 //! The terminal owns the question from the status report until its guard drops.
 use crate::{ENDS, RESIZED, json::Json};
 use std::io::{Read, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
@@ -44,17 +45,22 @@ pub fn pane() -> Result<String> {
     if !unsafe { foreground(me, libc::getsid(0), libc::tcgetpgrp(0), libc::tcgetpgrp(1)) } {
         return Err(OUTSIDE);
     }
-    ph_binary()?;
+    ph()?;
     std::env::var("PH_PANE").ok().filter(|s| !s.is_empty()).ok_or(OUTSIDE)
 }
 
-fn ph_binary() -> Result<std::path::PathBuf> {
+/// The ph that started phtop, and no other that the environment names.
+fn ph() -> Result<PathBuf> {
+    // SAFETY: it takes nothing and can't fail.
+    ph_binary(crate::mac::path(unsafe { libc::getppid() }).into(), std::env::var_os("PH_BIN").filter(|b| !b.is_empty()))
+}
+
+fn ph_binary(parent: PathBuf, bin: Option<std::ffi::OsString>) -> Result<PathBuf> {
     use std::os::unix::fs::MetadataExt;
-    let parent = std::path::PathBuf::from(crate::mac::path(unsafe { libc::getppid() }));
     if !matches!(parent.file_name().and_then(|s| s.to_str()), Some("ph" | "ph-dev")) {
         return Err(OUTSIDE);
     }
-    let bin = std::env::var_os("PH_BIN").map_or_else(|| parent.clone(), Into::into);
+    let bin = bin.map_or_else(|| parent.clone(), PathBuf::from);
     let stat = |p| std::fs::metadata(p).map(|m| (m.dev(), m.ino())).map_err(|_| OUTSIDE);
     if !bin.is_absolute() || stat(&bin)? != stat(&parent)? {
         return Err(OUTSIDE);
@@ -64,7 +70,7 @@ fn ph_binary() -> Result<std::path::PathBuf> {
 
 // Drain the pipe concurrently: a large listing must not fill it while the child waits to exit.
 pub fn listing(until: Instant) -> Result<Json> {
-    let bin = ph_binary()?;
+    let bin = ph()?;
     let mut child = Command::new(bin).args(["ls", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| NO_BLOCK)?;
     let mut pipe = child.stdout.take().ok_or(NO_BLOCK)?;
     let (send, recv) = std::sync::mpsc::channel();
@@ -287,6 +293,22 @@ mod tests {
         });
         assert_eq!(CLEARS.load(Relaxed), 2);
     }
+
+    #[test]
+    fn only_the_file_that_the_parent_runs_is_asked_for_the_state() {
+        let dir = std::env::temp_dir().join(format!("phtop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in ["ph", "zsh", "fake"] {
+            std::fs::write(dir.join(name), "").unwrap();
+        }
+        std::os::unix::fs::symlink(dir.join("ph"), dir.join("link")).unwrap();
+        let asks = |parent: &str, bin: Option<&str>| ph_binary(dir.join(parent), bin.map(|b| dir.join(b).into())).is_ok();
+        let all = [asks("ph", None), asks("ph", Some("link")), asks("ph", Some("fake")), asks("ph", Some("none")), asks("zsh", None)];
+        let bare = ph_binary(dir.join("ph"), Some("ph".into())).is_ok();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((all, bare), ([true, true, false, false, false], false));
+    }
+
     #[test]
     fn only_the_session_leader_in_front_of_both_terminal_fds_can_ask() {
         assert!(foreground(3, 3, 3, 3));

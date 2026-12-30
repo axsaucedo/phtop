@@ -316,6 +316,16 @@ mod tests {
     }
 
     #[test]
+    fn macos_own_programs_are_told_by_their_folder() {
+        for path in ["/System/Library/x", "/usr/libexec/x", "/usr/sbin/x", "/sbin/x", "/Library/Apple/x"] {
+            assert_eq!(home(path), Home::System, "{path}");
+        }
+        for path in ["/System/Applications/X.app/Contents/MacOS/x", "/Applications/X.app/Contents/MacOS/x"] {
+            assert_eq!(home(path), Home::Other, "{path}");
+        }
+    }
+
+    #[test]
     fn only_the_same_number_and_start_is_the_same_program() {
         let me = std::process::id() as i32;
         let start = began(me).unwrap();

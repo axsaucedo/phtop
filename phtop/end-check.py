@@ -190,6 +190,10 @@ def check(folder, ph_source):
                     cli("focus", "End")
                     keys("x")
                     code = prompt(wanted)
+                    # The mouse is the host user's too, and a move of it is no answer.
+                    keys("\x1b[<35;60;20M\x1b[<35;61;21M")
+                    time.sleep(0.5)
+                    assert prompt(wanted) == code
 
                     # 2. press can acknowledge the command even when ph withholds its key.
                     assert cli("send", "End", code, check=False).returncode != 0

@@ -16,10 +16,14 @@ fn output(s: &str) -> Result<()> {
     out.write_all(s.as_bytes()).and_then(|()| out.flush()).map_err(|_| "The terminal stopped answering.")
 }
 
+/// While a question is open the terminal says nothing of the mouse: a move over the pane would close it. As ON and OFF in main.rs.
+const NO_MOUSE: &str = "\x1b[?1006l\x1b[?1003l";
+const MOUSE: &str = "\x1b[?1003h\x1b[?1006h";
+
 pub struct Report(fn(&str) -> Result<()>);
 impl Drop for Report {
     fn drop(&mut self) {
-        let _ = (self.0)("\x1b]7501;state=clear\x1b\\");
+        let _ = (self.0)(&format!("\x1b]7501;state=clear\x1b\\{MOUSE}"));
     }
 }
 
@@ -168,7 +172,7 @@ fn steps(
     read: impl FnOnce(&str) -> Result<()>,
 ) -> Result<Report> {
     let clear = Report(say);
-    say(&format!("\x1b]7501;state=blocked:kind=permission:msg={}\x1b\\", base64(msg.as_bytes())))?;
+    say(&format!("\x1b]7501;state=blocked:kind=permission:msg={}\x1b\\{NO_MOUSE}", base64(msg.as_bytes())))?;
     let until = Instant::now() + limit;
     loop {
         let ok = seen(until)?;
@@ -277,7 +281,7 @@ mod tests {
         static CLEARS: AtomicUsize = AtomicUsize::new(0);
         let guard = || {
             Report(|s| {
-                assert_eq!(s, "\x1b]7501;state=clear\x1b\\");
+                assert_eq!(s, "\x1b]7501;state=clear\x1b\\\x1b[?1003h\x1b[?1006h");
                 CLEARS.fetch_add(1, Relaxed);
                 Ok(())
             })
@@ -324,7 +328,12 @@ mod tests {
             DID.with_borrow_mut(|d| d.push(s.into()));
         }
         fn say(s: &str) -> Result<()> {
-            did(if s.contains("state=clear") { "clear" } else { "blocked" });
+            let clear = s.contains("state=clear");
+            assert!(
+                s.ends_with(if clear { "\x1b[?1003h\x1b[?1006h" } else { "\x1b[?1006l\x1b[?1003l" }),
+                "the mouse is off exactly as long as the report stands"
+            );
+            did(if clear { "clear" } else { "blocked" });
             Ok(())
         }
         let step = |s: &str| {

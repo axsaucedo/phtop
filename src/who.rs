@@ -81,7 +81,7 @@ impl Kind {
     pub fn says(self) -> &'static str {
         match self {
             Kind::Yours => "Nothing of ph is above it. An agent may have let it go.",
-            Kind::InPh => "It runs in ph, and no session of an agent started it.",
+            Kind::InPh => "It runs in a pane of ph, perhaps for an agent.",
             Kind::Agent => "An agent or a program that it started.",
             Kind::Resting => "The agent has nothing to do now.",
             Kind::InHeavy => "A run that waits its turn by ph heavy.",
@@ -622,6 +622,11 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn pane_wording_allows_for_an_agent() {
+        assert_eq!(Kind::InPh.says(), "It runs in a pane of ph, perhaps for an agent.");
     }
 
     #[test]

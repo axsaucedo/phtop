@@ -92,6 +92,14 @@ pub fn began(pid: i32) -> Option<u64> {
     info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|b| b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec)
 }
 
+/// None means macOS could not establish whether the same program is still alive.
+pub fn alive((pid, start): Key) -> Option<bool> {
+    if let Some(b) = info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) {
+        return Some(b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec == start && b.pbi_status != libc::SZOMB);
+    }
+    (std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)).then_some(false)
+}
+
 fn usage(pid: i32) -> Option<libc::rusage_info_v4> {
     // SAFETY: as above. The flavour is the one of this struct.
     unsafe {

@@ -1,8 +1,10 @@
-//! phtop: the programs of the Mac as a table, with the session of ph and the piece of work that each belongs to. It ends none.
+//! phtop: the programs of the Mac as a table, with the session of ph and the piece of work that each belongs to.
 mod app;
 mod draw;
+mod ending;
 mod json;
 mod mac;
+mod question;
 mod who;
 
 use app::{App, Press};
@@ -18,9 +20,9 @@ const SLOW: Duration = Duration::from_secs(10);
 const HELP: &str = "phtop [--below NUMBER]
 The programs of this Mac by the session of ph that started them. A new look every 2 seconds.
 --below NUMBER shows only what the program with that number started.
-Its keys are behind ?, and q closes it. phtop ends no program.";
-const ON: &str = "\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[2J";
-const OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
+Its keys are behind ?, and q closes it. In its own ph pane, x asks to end chosen programs and f asks to force survivors.";
+const ON: &str = "\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[?2004h\x1b[2J";
+const OFF: &str = "\x1b[?2004l\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
 
 static ENDS: AtomicBool = AtomicBool::new(false);
 static RESIZED: AtomicBool = AtomicBool::new(true);
@@ -41,7 +43,9 @@ impl Terminal {
             }
             let mut raw = old;
             libc::cfmakeraw(&mut raw);
-            libc::tcsetattr(0, libc::TCSANOW, &raw);
+            if libc::tcsetattr(0, libc::TCSANOW, &raw) != 0 {
+                return None;
+            }
             for n in [libc::SIGWINCH, libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
                 libc::signal(n, signal as *const () as libc::sighandler_t);
             }
@@ -175,6 +179,7 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
     let (mut app, mut looks, mut memory) = (App::new(), mac::Looks::default(), who::Memory::default());
     let (mut before, mut typed) = (Vec::<String>::new(), Vec::new());
     let (began, mut next, mut early) = (Instant::now(), Instant::now(), 2);
+    let mut ending = ending::Ending::default();
     app.size = size();
     app.note = "The first look takes a moment.".into();
     print!("{}", draw::frame(&app, full).join("\r\n"));
@@ -193,18 +198,31 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
                 slow = s;
             }
             let mut all = looks.look(&slow.said, slow.at);
+            let mut visible = None;
             if let Some(top) = only {
                 let (under, me) = (below(&all, top), std::process::id() as i32);
                 let own = below(&all, me);
-                all.retain(|p| under.contains(&p.pid) && p.pid != me && !own.contains(&p.pid));
+                let keep = |pid: i32| under.contains(&pid) && pid != me && !own.contains(&pid);
+                if app.tree {
+                    visible = Some(all.iter().filter(|p| keep(p.pid)).map(mac::Proc::key).collect::<HashSet<_>>());
+                } else {
+                    all.retain(|p| keep(p.pid));
+                }
             }
-            let rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
+            let mut rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
+            if let Some(keys) = visible {
+                rows.retain(|r| keys.contains(&r.key));
+            }
             (app.machine, app.guard) = (mac::machine(&app.machine), who::guard());
             app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > who::FRESH);
             app.states = slow.panes.iter().map(|(name, p)| (name.clone(), p.state.clone())).collect();
             app.update(rows);
             next = Instant::now() + if early > 0 { EVERY / 4 } else { EVERY }; // the first look knows no cores yet
             early -= i32::from(early > 0);
+        }
+        ending.finish(&mut app);
+        if let Some(due) = ending.due() {
+            next = next.min(due);
         }
         let lines = draw::frame(&app, full);
         let mut out = String::new();
@@ -242,6 +260,13 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
                 typed.drain(..n);
                 if let Some(p) = p {
                     app.press(p);
+                    if let Some(force) = app.ending.take() {
+                        typed.clear();
+                        app.note = ending.ask(&app, force, &slow, &memory).unwrap_or_else(|e| e).into();
+                        before.clear();
+                        draws = true;
+                        break;
+                    }
                     draws |= p != Press::Over; // a move of the mouse only says that somebody is there
                 }
             }

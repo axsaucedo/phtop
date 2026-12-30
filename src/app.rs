@@ -65,8 +65,6 @@ pub enum Press {
 const STILL: Duration = Duration::from_secs(10);
 /// A click so soon after the rows changed places was meant for what stood there before.
 const JUST: Duration = Duration::from_millis(600);
-pub const NO_END: &str = "phtop ends no program.";
-
 pub struct App {
     pub rows: Vec<Row>,
     pub col: Col,
@@ -84,6 +82,8 @@ pub struct App {
     /// The list of the keys is open.
     pub help: bool,
     pub note: String,
+    pub ending: Option<bool>,
+    pub results: Vec<String>,
     pub machine: Machine,
     pub guard: Guard,
     pub ph_silent: bool,
@@ -113,6 +113,8 @@ impl App {
             open: None,
             help: false,
             note: String::new(),
+            ending: None,
+            results: Vec::new(),
             machine: Machine::default(),
             guard: Guard::default(),
             ph_silent: false,
@@ -296,6 +298,13 @@ impl App {
         if p == Press::Quit {
             return self.quit = true;
         }
+        if !self.results.is_empty() {
+            self.results.clear();
+            if p == Press::Char('f') {
+                self.ending = Some(true);
+            }
+            return;
+        }
         if self.open.take().is_some() | std::mem::take(&mut self.help) {
             return; // any key closes a box, and does only that
         }
@@ -336,7 +345,7 @@ impl App {
                 (self.at, self.top) = (0, 0);
             }
             Press::Char(' ') => self.at += usize::from(self.choose()),
-            Press::Char('x') => self.note = NO_END.into(),
+            Press::Char('x' | 'f') => self.ending = Some(p == Press::Char('f')),
             Press::Char('q') => self.quit = true,
             Press::Enter => self.open = self.shown().get(self.at).map(|i| self.rows[*i].key),
             Press::Escape if !self.chosen.is_empty() => self.chosen.clear(),
@@ -377,6 +386,7 @@ mod tests {
             age: 0,
             kind,
             agent: false,
+            agent_inside: false,
             lock: (kind == Kind::Ph).then_some("It is ph."),
             depth: 0,
             parts: vec![],

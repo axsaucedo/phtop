@@ -121,6 +121,7 @@ pub struct Row {
     pub lock: Option<&'static str>,
     /// It is the agent itself, and not something that an agent started.
     pub agent: bool,
+    pub agent_inside: bool,
     /// In the tree.
     pub depth: usize,
     pub parts: Vec<(String, i32, f64, u64)>,
@@ -128,7 +129,7 @@ pub struct Row {
 }
 
 /// What has to be kept from look to look.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Memory {
     /// The ph that the sessions are in. Without an agent nothing else says which of 2 it is.
     daemon: Option<Key>,
@@ -224,8 +225,12 @@ impl Slow {
         let ph = std::env::var("PH_BIN").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "ph".into());
         let asked = Instant::now();
         let Some(all) = out(&ph, &["ls", "--json"]).and_then(|s| Json::read(&s)) else { return };
+        self.sessions(&all, asked);
+    }
+
+    pub fn sessions(&mut self, all: &Json, asked: Instant) {
         let word = |p: &Json, k: &str| p.get(k).str().to_string();
-        self.panes = panes(&all);
+        self.panes = panes(all);
         let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
         let mut found = agents(&by_session);
         // After /clear the agent's file has the new session before ph has it. As long as its program runs it keeps its pane.
@@ -572,6 +577,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 kind,
                 lock: whose[i].lock,
                 agent: slow.agent(p).is_some() || named_agent(p),
+                agent_inside: false,
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -603,6 +609,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
             top = *next;
         }
         let mut r = one(top);
+        r.agent_inside = group.iter().any(|&i| i != top && (slow.agent(&all[i]).is_some() || named_agent(&all[i])));
         (r.n, r.cores) = (group.len(), cores);
         r.mem = group.iter().map(|i| all[*i].mem).sum();
         r.disk = group.iter().map(|i| all[*i].disk).sum();

@@ -330,6 +330,7 @@ fn keys(p: &mut Page) {
     let all = [
         ("j k, arrows", "move, also PageUp, PageDown, g and G"),
         ("space, click", "choose a program, or let it go"),
+        ("x, f", "ask to end chosen programs, or force survivors"),
         ("enter", "what it is"),
         ("s, click", "sort by the next column, or by the one that you click"),
         ("P  M  r", "sort by processor, by memory, turn the order round"),
@@ -419,14 +420,17 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     let mut x = 1;
     let tree = if app.tree { "as a table" } else { "as a tree" };
     let searching = [("enter", "keeps it"), ("esc", "clears it"), ("ctrl+c", "closes phtop")];
-    let usual = [("j k", "move"), ("space", "choose"), ("enter", "what it is"), ("q", "close"), ("?", "keys"), ("s", "sort"), ("/", "find"), ("t", tree)];
+    let usual =
+        [("j k", "move"), ("space", "choose"), ("enter", "what it is"), ("x", "end"), ("q", "close"), ("?", "keys"), ("s", "sort"), ("/", "find"), ("t", tree)];
     for (key, does) in if app.finding { &searching[..] } else { &usual[..] } {
         if x + length(key) + length(does) + 1 < w {
             x = p.put(x, h - 1, key, Some(LEAD), false);
             x = p.put(x + 1, h - 1, does, Some(DIM), false) + 2;
         }
     }
-    if app.help {
+    if !app.results.is_empty() {
+        boxed(&mut p, app.results.iter().map(|l| (l.clone(), None, false)).collect());
+    } else if app.help {
         keys(&mut p);
     }
     if let Some(r) = app.open.and_then(|k| app.rows.iter().find(|r| r.key == k)) {
@@ -465,6 +469,7 @@ mod tests {
             kind: Kind::Others,
             lock: None,
             agent: false,
+            agent_inside: false,
             depth: 0,
             parts: vec![("日本".into(), 1, 0.0, 1); 30],
             ended: false,

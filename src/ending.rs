@@ -170,8 +170,15 @@ impl Ending {
             }
             picked
         };
+        let no_row = |t: &Target| app.rows.iter().all(|r| r.key != t.key);
         if targets.is_empty() {
-            return Err(if force { "No survivors to force." } else { "Choose programs with space first." });
+            return Err(if force && self.survivors.iter().any(no_row) {
+                "The survivors have no row here. Choose them again."
+            } else if force {
+                "No survivors to force."
+            } else {
+                "Choose programs with space first."
+            });
         }
         // The youngest first, so a child before its parent: what a program started has another owner once that has ended, and would be left out.
         targets.sort_by_key(|t| std::cmp::Reverse(t.key.1));
@@ -395,8 +402,10 @@ mod tests {
         (app.rows[0].lock, app.rows[0].kind) = (None, Kind::LeftOver);
         let force = ending.selection(&app, true).unwrap();
         assert_eq!((force[0].name.as_str(), force[0].others), ("other", "others may still use it"));
+        app.rows[0].ended = true;
+        assert_eq!(ending.selection(&app, true), Err("No survivors to force."));
         app.rows.clear();
-        assert!(ending.selection(&app, true).is_err());
+        assert_eq!(ending.selection(&app, true), Err("The survivors have no row here. Choose them again."));
     }
 
     #[test]

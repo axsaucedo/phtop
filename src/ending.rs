@@ -9,7 +9,7 @@ struct Target {
     key: Key,
     name: String,
     session: String,
-    agent: bool,
+    agent: &'static str,
     inside: bool,
     shared: bool,
 }
@@ -20,7 +20,11 @@ impl Target {
             key: r.key,
             name: r.name.clone(),
             session: r.session.clone(),
-            agent: r.agent,
+            agent: match (r.agent, r.kind) {
+                (false, _) => "",
+                (true, Kind::Resting) => "a resting agent",
+                _ => "an agent at work",
+            },
             inside: r.agent_inside,
             shared: matches!(r.kind, Kind::Detached | Kind::LeftOver | Kind::Yours),
         })
@@ -42,17 +46,11 @@ impl Target {
     }
 
     fn warning(&self) -> String {
-        let mut warnings = Vec::new();
-        if self.agent {
-            warnings.push("an agent at work");
-        }
-        if self.inside {
-            warnings.push("an agent runs in this row");
-        }
-        if self.shared {
-            warnings.push("others may still use it");
-        }
-        warnings.join(", ")
+        [self.agent, if self.inside { "an agent runs in this row" } else { "" }, if self.shared { "others may still use it" } else { "" }]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -200,7 +198,7 @@ impl Ending {
 mod tests {
     use super::*;
     fn target() -> Target {
-        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: false, inside: false, shared: false }
+        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, shared: false }
     }
 
     #[test]
@@ -252,7 +250,7 @@ mod tests {
 
     #[test]
     fn question_fits_every_target_and_keeps_text_in_its_field() {
-        let t = Target { name: "Yes\r\n\x1b[2J".into(), session: "X".repeat(80), agent: true, inside: true, shared: true, ..target() };
+        let t = Target { name: "Yes\r\n\x1b[2J".into(), session: "X".repeat(80), agent: "an agent at work", inside: true, shared: true, ..target() };
         let l = lines(&[t.clone(), t.clone()], (110, 10), true).unwrap();
         assert!(l[0].contains("SIGKILL"));
         assert_eq!(l[1], "325  Yes[2J  session XXXXXXXXXXXXXX~");

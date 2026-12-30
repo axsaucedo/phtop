@@ -15,6 +15,7 @@ DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/mac-top"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
+NEAR = 300  # with fewer seconds left a hold is written anew
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
 MARK = "the guard, macOS is short of memory"
 
@@ -99,18 +100,21 @@ def left():
 
 
 def look():
-    """What stands in the place of calm: "none", one to write "anew", or one that "stays"."""
+    """What stands in the place of calm: "none", one to write "anew", one of ours that still "holds", or one that "stays"."""
     is_ours, rest = ours(), left()
     if is_ours is None:
         return "none"
+    if is_ours and rest is not None and rest >= NEAR:  # each new end is 1 more line for each run that waits
+        return "holds"
     return "anew" if is_ours or rest is not None and rest <= 0 else "stays"
 
 
 def hold(until):
     """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is until its time is over. It gets its
     name when its words are in it: a half one would count as somebody else's for good."""
-    if look() == "stays":
-        return False
+    now = look()
+    if now in ("stays", "holds"):
+        return now == "holds"
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:

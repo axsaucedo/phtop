@@ -172,6 +172,20 @@ ok("one whose time is over is replaced", beside(f"0 1 40 {clock(-3600)} for a pe
 ok("one that was over when it was written, too", beside(f"0 1 40 {clock(-3600)} for a person", 0) == (True, False))
 stay = [beside(*x) for x in ((f"0 1 40 {clock(3600)} for a person", 7200), ("50 1 40 for a person", 900000), ("50 1 40 9:00Z for a person", 900000), ("50 1 25:00Z", 900000), ("", 900000), (f"for a person {clock(-3600)}", 7200))]
 ok("one with time left, without an end or with one that can't be read stays", stay == [(False, True)] * 6, stay)
+# Each new end is 1 more line for each run that waits, so it is moved only when it is near
+def then(first, second):
+    guard.hold(time.time() + first)
+    with open(calm) as h:
+        was = h.read()
+    held = guard.hold(time.time() + second)
+    with open(calm) as h:
+        now = h.read()
+    os.remove(calm)
+    return held, now != was
+
+
+ok("a calm with over 5 minutes left isn't written anew", then(600, 1200) == (True, False))
+ok("one with less is", then(240, 600) == (True, True))
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

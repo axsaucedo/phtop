@@ -243,8 +243,13 @@ def check(folder, ph_source):
 
 if __name__ == "__main__":
     # Without this a closed pane would end the check and leave its ph behind, which belongs to launchd by then.
+    def stop(*_):
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, signal.SIG_IGN)  # a second one would break the cleaning off
+        sys.exit(1)
+
     for s in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(s, lambda *_: sys.exit(1))
+        signal.signal(s, stop)
     with tempfile.TemporaryDirectory(prefix="e", dir=ROOT / "tmp") as tmp:
         check(Path(tmp).resolve(), Path(sys.argv[1]).resolve())
     print("All six ending checks and the separate force question passed.")

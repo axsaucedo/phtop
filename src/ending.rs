@@ -272,7 +272,15 @@ mod tests {
             for start in [None, Some(t.key.1 + 1)] {
                 assert!(!deliver(&t, signal, || Some(t.clone()), |_| start, |_, _| panic!("replacement")));
             }
-            for fresh in [None, Some(Target { inside: true, ..t.clone() }), Some(Target { session: "other".into(), ..t.clone() })] {
+            let other = [
+                Target { inside: true, ..t.clone() },
+                Target { session: "other".into(), ..t.clone() },
+                Target { name: "other".into(), ..t.clone() },
+                Target { agent: "an agent at work", ..t.clone() },
+                Target { others: "others may still use it", ..t.clone() },
+                Target { key: (t.key.0 + 1, t.key.1), ..t.clone() },
+            ];
+            for fresh in other.into_iter().map(Some).chain([None]) {
                 assert!(!deliver(&t, signal, || fresh, |_| Some(t.key.1), |_, _| panic!("changed or locked")));
             }
         }

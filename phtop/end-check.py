@@ -100,7 +100,8 @@ def check(folder, ph_source):
     floor = ph_source / "target/tools/release/phfake"
     assert floor.is_file()
     names = ["one", "two", "three", "four", "five"]
-    for name in ["fixtures", *names]:
+    agent = "codex-stand-in"  # by the beginning of its name phtop takes it for an agent
+    for name in ["fixtures", *names, agent]:
         shutil.copy(ROOT / "target/release/examples/stand-in", folder / name)
     sock = str(folder / "s")
     assert len(os.fsencode(sock)) <= 103
@@ -127,7 +128,7 @@ def check(folder, ph_source):
     with adopted([ph, "daemon", sock, folder / "layout.json", folder / "log"], env, folder) as daemon:
         print(f"the private ph is program {daemon}: end it by this number if the check is killed", flush=True)
         until("private socket", lambda: Path(sock).is_socket())
-        with adopted([folder / "fixtures", "one", "two", "three", "four", "five/stay"], env, folder) as root:
+        with adopted([folder / "fixtures", "one", "two", "three/later/" + agent, "four", "five/stay"], env, folder) as root:
             try:
                 pids = until("five direct children", lambda: (p if len(p := children(root, folder, names)) == 5 else None))
 
@@ -229,13 +230,28 @@ def check(folder, ph_source):
                     keys(prompt({"five"}))
                     until("force result", lambda: re.search(rf"ended\s+{pids['five']}\b", read()))
                     assert living() == {"one", "three"}
+                    keys(" ")
+
+                    # While the question stands an agent begins below the program, which the question didn't say.
+                    choose("three")
+                    keys("x")
+                    code = prompt({"three"})
+                    assert "an agent runs in this row" not in read()
+                    (folder / "go").touch()
+                    until("agent below the chosen program", lambda: children(pids["three"], folder, [agent]))
+                    assert prompt({"three"}) == code
+                    keys(code)
+                    until("changed program skipped", lambda: re.search(rf"skipped\s+{pids['three']}\b", read()))
+                    assert living() == {"one", "three"} and children(pids["three"], folder, [agent])
                     keys("q")
                     # The signals went to the chosen ones and not to the program that started them.
                     assert executable(root) == folder / "fixtures"
             finally:
-                for name, pid in children(root, folder, names).items():
-                    if executable(pid) == folder / name:
-                        os.kill(pid, signal.SIGKILL)
+                # The agent first, since without its parent it isn't found any more.
+                for parent in [*children(root, folder, names).values(), root]:
+                    for name, pid in children(parent, folder, [*names, agent]).items():
+                        if executable(pid) == folder / name:
+                            os.kill(pid, signal.SIGKILL)
 
         # 5. Deterministic reuse, without an operating-system race or a production test switch.
         reuse = subprocess.run(["cargo", "test", "--release", "--quiet", "ending::tests::reused_pid_and_changed_lock_never_reach_the_sender", "--", "--exact"],
@@ -254,4 +270,4 @@ if __name__ == "__main__":
         signal.signal(s, stop)
     with tempfile.TemporaryDirectory(prefix="e", dir=ROOT / "tmp") as tmp:
         check(Path(tmp).resolve(), Path(sys.argv[1]).resolve())
-    print("All six ending checks and the separate force question passed.")
+    print("All six ending checks, the separate force question and the row that changed passed.")

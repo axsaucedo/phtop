@@ -1,10 +1,11 @@
 //! For phtop/screen-check.py: a program under whatever name it is copied to. It ends by itself after 2 minutes.
 //! NAME busy        keeps 1 core busy
+//! NAME later/A     starts A once there is a file named go in its folder
 //! NAME A B/C/busy  starts A, and B that starts a busy C, all from its own folder, and rests
 use std::time::{Duration, Instant};
 
 fn main() {
-    let (args, end) = (std::env::args().skip(1).collect::<Vec<_>>(), Instant::now() + Duration::from_secs(120));
+    let (mut args, end) = (std::env::args().skip(1).collect::<Vec<_>>(), Instant::now() + Duration::from_secs(120));
     let folder = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
     if args == ["stay"] {
         unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
@@ -16,6 +17,17 @@ fn main() {
             std::hint::spin_loop();
         }
         return;
+    }
+    if let [only] = args.as_mut_slice()
+        && let Some(name) = only.strip_prefix("later/")
+    {
+        *only = name.into();
+        while !folder.join("go").exists() {
+            if Instant::now() > end {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     let start = |a: &String| {
         let (name, rest) = a.split_once('/').unwrap_or((a, ""));

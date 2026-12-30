@@ -329,7 +329,7 @@ fn lock(k: &Known) -> Option<&'static str> {
         Owner::Outside => Some(Kind::Mac.says()),
         Owner::Agent | Owner::Before | Owner::Pane if !k.told => Some("ph hasn't said yet which sessions there are."),
         Owner::Agent | Owner::Before | Owner::Pane => None,
-        Owner::PaneItself => Some("It is the first program of a pane, which would end with it."),
+        Owner::PaneItself => Some("It is the first program of a pane: close the pane in ph."),
         Owner::Unsure => Some("phtop can't tell for sure whose it is."),
     }
 }
@@ -660,6 +660,13 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn the_first_program_of_a_pane_explains_how_to_close_it() {
+        let (all, slow) = mac();
+        let r = rows(&all, &slow, &mut Memory::default(), true, &|_| "/x".into());
+        assert_eq!(r.iter().find(|r| r.key.0 == 95).unwrap().lock, Some("It is the first program of a pane: close the pane in ph."));
     }
 
     #[test]

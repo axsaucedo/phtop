@@ -200,7 +200,7 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
             }
             let rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
             (app.machine, app.guard) = (mac::machine(&app.machine), who::guard());
-            app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > SLOW * 4);
+            app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > who::FRESH);
             app.states = slow.panes.iter().map(|(name, p)| (name.clone(), p.state.clone())).collect();
             app.update(rows);
             next = Instant::now() + if early > 0 { EVERY / 4 } else { EVERY }; // the first look knows no cores yet

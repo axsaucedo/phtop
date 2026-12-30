@@ -4,7 +4,7 @@ use crate::mac::{self, Home, Key, Proc, Said};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Default, Debug)]
 pub struct Pane {
@@ -33,7 +33,7 @@ pub struct Slow {
     pub agents: HashMap<i32, String>,
     /// When each of them began.
     began: HashMap<i32, u64>,
-    /// None if ph gave no answer.
+    /// When ph was asked for its last answer. None if it gave none.
     pub ph_at: Option<Instant>,
 }
 
@@ -117,6 +117,8 @@ pub struct Row {
     pub kind: Kind,
     /// Why it can't be chosen. None only if phtop surely knows whose it is.
     pub lock: Option<&'static str>,
+    /// It is the agent itself, and not something that an agent started.
+    pub agent: bool,
     /// In the tree.
     pub depth: usize,
     pub parts: Vec<(String, i32, f64, u64)>,
@@ -205,6 +207,7 @@ impl Slow {
             (self.said, self.at) = (said, Some(Instant::now()));
         }
         let ph = std::env::var("PH_BIN").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "ph".into());
+        let asked = Instant::now();
         let Some(all) = out(&ph, &["ls", "--json"]).and_then(|s| Json::read(&s)) else { return };
         let word = |p: &Json, k: &str| p.get(k).str().to_string();
         self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { about: word(p, "about"), state: word(p, "state") })).collect();
@@ -216,7 +219,7 @@ impl Slow {
         }
         self.began = found.keys().filter_map(|p| Some((*p, mac::began(*p)?))).collect();
         self.agents = found;
-        self.ph_at = Some(Instant::now());
+        self.ph_at = Some(asked);
     }
 }
 
@@ -249,6 +252,9 @@ struct Whose {
     lock: Option<&'static str>,
 }
 
+/// After so long without a new one, what ph said doesn't count any more. It is asked every 10 seconds.
+pub const FRESH: Duration = Duration::from_secs(40);
+
 /// Whose a program is, as far as that is sure.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Owner {
@@ -274,6 +280,8 @@ struct Known {
     ph: bool,
     /// An agent runs below it.
     above: bool,
+    /// ph has said which sessions there are, a short time ago and since it began.
+    told: bool,
     home: Home,
 }
 
@@ -294,6 +302,7 @@ fn lock(k: &Known) -> Option<&'static str> {
     match k.owner {
         Owner::Outside if k.home == Home::Other => None,
         Owner::Outside => Some(Kind::Mac.says()),
+        Owner::Agent | Owner::Before | Owner::Pane if !k.told => Some("ph hasn't said yet which sessions there are."),
         Owner::Agent | Owner::Before | Owner::Pane => None,
         Owner::PaneItself => Some("It is the first program of a pane, which would end with it."),
         Owner::Unsure => Some("phtop can't tell for sure whose it is."),
@@ -413,8 +422,11 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         };
         found.push(w);
     }
+    // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
+    let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
+    let told = slow.ph_at.is_some_and(|t| t.elapsed() < FRESH && mac::now().saturating_sub(t.elapsed().as_secs()) > since);
     for (p, w) in all.iter().zip(&mut found) {
-        w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), above: above.contains(&p.pid), home: p.home });
+        w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), above: above.contains(&p.pid), told, home: p.home });
     }
     found
 }
@@ -469,6 +481,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 age: p.age,
                 kind,
                 lock: whose[i].lock,
+                agent: slow.agents.contains_key(&p.pid),
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -510,7 +523,8 @@ mod tests {
 
     /// launchd, ph with a pane of an agent (its shell, the agent, a test through ph heavy, a server), the Floor, the guard and an app.
     fn mac() -> (Vec<Proc>, Slow) {
-        let mut all = vec![p(1, 0, 1, "launchd"), p(10, 1, 10, "ph"), p(20, 10, 20, "zsh"), p(21, 20, 20, "agent")];
+        let launchd = Proc { mine: false, start: 0, ..p(1, 0, 1, "launchd") };
+        let mut all = vec![launchd, p(10, 1, 10, "ph"), p(20, 10, 20, "zsh"), p(21, 20, 20, "agent")];
         all.extend([p(30, 21, 30, "zsh"), p(31, 30, 30, "ph"), p(32, 31, 30, "test-shop"), p(40, 21, 40, "server"), p(41, 40, 40, "helper")]);
         all.extend([
             p(50, 10, 50, "board"),
@@ -532,6 +546,7 @@ mod tests {
         let mut slow = Slow::default();
         slow.agents.insert(21, "lantern-shop".into());
         slow.panes.insert("lantern-shop".into(), Pane { about: "y12".into(), state: "working".into() });
+        slow.ph_at = Some(Instant::now());
         (all, slow)
     }
 
@@ -645,6 +660,27 @@ mod tests {
         let r = look(&all, &slow, &mut Memory::default());
         assert_eq!((r[&97].name.as_str(), r[&97].n), ("own-test", 4));
         assert!([95, 96, 98].iter().all(|pid| !r.contains_key(pid)));
+    }
+
+    #[test]
+    fn nothing_in_ph_can_be_chosen_before_ph_has_said_its_sessions() {
+        let (mut all, mut slow) = mac();
+        let ours = [21, 40, 97, 70]; // an agent, its server, a run in the person's own pane, and an app, which has nothing to do with ph
+        slow.ph_at = None;
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &ours), [false, false, false, true]);
+        slow.ph_at = Instant::now().checked_sub(FRESH);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &ours), [false, false, false, true]);
+        slow.ph_at = Some(Instant::now());
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &ours), [true; 4]);
+        all[1].start = (mac::now() + 5) * 1_000_000; // ph began anew after its last answer
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &ours), [false, false, false, true]);
+    }
+
+    #[test]
+    fn the_agent_itself_has_a_mark() {
+        let (all, slow) = mac();
+        let r = look(&all, &slow, &mut Memory::default());
+        assert_eq!((r[&21].agent, r[&40].agent, r[&70].agent), (true, false, false));
     }
 
     #[test]

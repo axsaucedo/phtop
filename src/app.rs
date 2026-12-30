@@ -376,6 +376,7 @@ mod tests {
             disk: 0.0,
             age: 0,
             kind,
+            agent: false,
             lock: (kind == Kind::Ph).then_some("It is ph."),
             depth: 0,
             parts: vec![],

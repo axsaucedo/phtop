@@ -301,7 +301,13 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
     if !r.piece.is_empty() {
         l.push((r.piece.clone(), Some(DIM), false));
     }
-    l.push((if r.ended { "It has ended." } else { r.kind.says() }.into(), Some(colour(r.kind)), false));
+    let says = match r.kind {
+        _ if r.ended => "It has ended.",
+        Kind::Agent if r.agent => "It is the agent itself.",
+        Kind::Agent => "An agent started it.",
+        k => k.says(),
+    };
+    l.push((says.into(), Some(colour(r.kind)), false));
     if let Some(why) = r.lock.filter(|w| !r.ended && *w != r.kind.says()) {
         l.push((format!("It can't be chosen. {why}"), Some(DIM), false));
     }
@@ -458,6 +464,7 @@ mod tests {
             age: 86399,
             kind: Kind::Others,
             lock: None,
+            agent: false,
             depth: 0,
             parts: vec![("日本".into(), 1, 0.0, 1); 30],
             ended: false,

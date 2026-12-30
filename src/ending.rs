@@ -195,3 +195,71 @@ impl Ending {
         Ok("Checking which programs stayed in three seconds.")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn target() -> Target {
+        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: false, inside: false, shared: false }
+    }
+
+    #[test]
+    fn delivery_checks_each_identity_right_before_the_fake_sender() {
+        use std::cell::RefCell;
+        let mut t = target();
+        let calls = RefCell::new(Vec::new());
+        for signal in [libc::SIGTERM, libc::SIGKILL] {
+            assert!(deliver(
+                &t,
+                signal,
+                || {
+                    calls.borrow_mut().push("lock");
+                    Some(t.clone())
+                },
+                |pid| {
+                    calls.borrow_mut().push("start");
+                    assert_eq!(pid, t.key.0);
+                    Some(t.key.1)
+                },
+                |pid, sig| {
+                    calls.borrow_mut().push("send");
+                    assert_eq!((pid, sig), (t.key.0, signal));
+                    true
+                }
+            ));
+            assert_eq!(calls.take(), ["lock", "start", "send"]);
+        }
+        for pid in [-5, 0, 1, std::process::id() as i32] {
+            t.key.0 = pid;
+            assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), |_| Some(t.key.1), |_, _| panic!("forbidden pid")));
+        }
+        t.key = (325, 0);
+        assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), |_| Some(0), |_, _| panic!("unknown start")));
+    }
+
+    #[test]
+    fn reused_pid_and_changed_lock_never_reach_the_sender() {
+        let t = target();
+        for signal in [libc::SIGTERM, libc::SIGKILL] {
+            for start in [None, Some(t.key.1 + 1)] {
+                assert!(!deliver(&t, signal, || Some(t.clone()), |_| start, |_, _| panic!("replacement")));
+            }
+            for fresh in [None, Some(Target { inside: true, ..t.clone() }), Some(Target { session: "other".into(), ..t.clone() })] {
+                assert!(!deliver(&t, signal, || fresh, |_| Some(t.key.1), |_, _| panic!("changed or locked")));
+            }
+        }
+    }
+
+    #[test]
+    fn question_fits_every_target_and_keeps_text_in_its_field() {
+        let t = Target { name: "Yes\r\n\x1b[2J".into(), session: "X".repeat(80), agent: true, inside: true, shared: true, ..target() };
+        let l = lines(&[t.clone(), t.clone()], (110, 10), true).unwrap();
+        assert!(l[0].contains("SIGKILL"));
+        assert_eq!(l[1], "325  Yes[2J  session XXXXXXXXXXXXXX~");
+        assert_eq!(l[2], "an agent at work, an agent runs in this row, others may still use it");
+        assert_eq!(l[3], l[1]);
+        assert!(screen(l, "0248").contains("Type 0248"));
+        assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
+        assert!(lines(&[t], (60, 10), false).is_err());
+    }
+}

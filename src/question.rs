@@ -158,3 +158,94 @@ pub fn confirm(pane_name: &str, msg: &str, screen: impl FnOnce(&str) -> String) 
     }
     Ok(clear)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn only_this_permission_for_this_pane_counts() {
+        let row = r#"{"pane":"box","program":"phtop","session":"","state":"blocked","kind":"permission","message":"End 2?"}"#;
+        let sees = |rows| blocked(&Json::read(&format!("[{rows}]")).unwrap(), "box", "End 2?");
+        assert!(sees(row.to_string()));
+        for (a, b) in [
+            ("box", "other"),
+            ("phtop", "agent"),
+            ("blocked", "working"),
+            ("permission", "needs"),
+            ("End 2?", "old"),
+            (r#""session":"""#, r#""session":"active""#),
+        ] {
+            assert!(!sees(row.replace(a, b)));
+        }
+        assert!(!sees(format!("{row},{row}")));
+        assert_eq!(base64(b"End?"), "RW5kPw==");
+    }
+
+    #[test]
+    fn input_must_stay_quiet_and_has_a_deadline() {
+        let start = Instant::now();
+        let elapsed = Cell::new(0u64);
+        let mut ends = Vec::new();
+        let now = || start + Duration::from_millis(elapsed.get());
+        quiet(now, |end| {
+            ends.push(end.duration_since(start).as_millis());
+            elapsed.set(elapsed.get() + 100);
+            Ok(usize::from(ends.len() < 3))
+        })
+        .unwrap();
+        assert_eq!(ends, [300, 400, 500]);
+        elapsed.set(0);
+        assert!(
+            quiet(now, |end| {
+                assert!(end <= start + Duration::from_secs(2));
+                elapsed.set(elapsed.get() + 100);
+                Ok(1)
+            })
+            .is_err()
+        );
+        assert_eq!(elapsed.get(), 1800);
+    }
+
+    #[test]
+    fn random_answers_have_four_digits_and_no_modulo_bias() {
+        assert_eq!(digits(&[0, 0][..]), Ok("0000".into()));
+        assert_eq!(digits(&[0xea, 0x60, 0xea, 0x5f][..]), Ok("9999".into()));
+        assert!(digits(&[0xff, 0xff][..]).is_err());
+    }
+
+    #[test]
+    fn the_first_wrong_byte_closes_the_question() {
+        for keys in [&b"0273"[..], b"0274", b"y0273", b"0123456789", b"\x1b[200~0273\x1b[201~", b"\x1b[<0;1;1M", b"0\x03", b""] {
+            let mut bytes = keys.iter().copied();
+            assert_eq!(answer("0273", || bytes.next().ok_or(CANCEL)).is_ok(), keys == b"0273");
+            if keys.len() > 4 && keys[0] != b'0' {
+                assert_eq!(bytes.len(), keys.len() - 1);
+            }
+        }
+    }
+
+    #[test]
+    fn clearing_the_report_also_runs_on_error_and_unwind() {
+        use std::sync::atomic::AtomicUsize;
+        static CLEARS: AtomicUsize = AtomicUsize::new(0);
+        let guard = || {
+            Report(|s| {
+                assert_eq!(s, "\x1b]7501;state=clear\x1b\\");
+                CLEARS.fetch_add(1, Relaxed);
+                Ok(())
+            })
+        };
+        let fail = || -> Result<()> {
+            let _clear = guard();
+            Err(CANCEL)
+        };
+        assert!(fail().is_err());
+        let _ = std::panic::catch_unwind(|| {
+            let _clear = guard();
+            panic!("fixture");
+        });
+        assert_eq!(CLEARS.load(Relaxed), 2);
+    }
+}

@@ -1003,3 +1003,16 @@ mod tests {
         assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Agent);
     }
 }
+
+#[cfg(test)]
+mod ending_tests {
+    use super::*;
+    #[test]
+    fn an_agent_in_another_part_of_a_row_is_reported() {
+        let p = |pid, ppid, name: &str| Proc { pid, ppid, pgid: pid, start: 1, mine: true, name: name.into(), ..Default::default() };
+        let all = [p(12, 1, "fixture"), p(13, 12, "helper"), p(14, 13, "codex")];
+        let rows = rows(&all, &Slow::default(), &mut Memory::default(), false, &|_| String::new());
+        assert!(!rows[0].agent);
+        assert!(rows[0].agent_inside);
+    }
+}

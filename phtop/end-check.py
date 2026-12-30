@@ -230,6 +230,8 @@ def check(folder, ph_source):
                     until("force result", lambda: re.search(rf"ended\s+{pids['five']}\b", read()))
                     assert living() == {"one", "three"}
                     keys("q")
+                    # The signals went to the chosen ones and not to the program that started them.
+                    assert executable(root) == folder / "fixtures"
             finally:
                 for name, pid in children(root, folder, names).items():
                     if executable(pid) == folder / name:

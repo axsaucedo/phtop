@@ -85,8 +85,8 @@ impl Kind {
             Kind::InHeavy => "A run that waits its turn by ph heavy.",
             Kind::PastHeavy => "It uses a whole core for some time now, and not through ph heavy.",
             Kind::Codex => "A Codex and what it started. phtop can't tell its session yet.",
-            Kind::Detached => "Its session is there, but what started it has ended.",
-            Kind::LeftOver => "The session that started it has ended.",
+            Kind::Detached => "Its session is there, but what started it has ended. Others may still use it.",
+            Kind::LeftOver => "The session that started it has ended. Others may still use it.",
             Kind::Ph => "ph. If it ends, all sessions end.",
             Kind::OtherPh => "A second ph, for tests, with all that runs in it.",
             Kind::Floor => "The page with the cards beside the phantom.",
@@ -379,6 +379,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 owner: Owner::Agent,
                 lock: None,
             }
+        } else if let Some(o) = other {
+            Whose { root: o.key(), session: None, kind: Kind::OtherPh, heavy: false, owner: Owner::Unsure, lock: None }
         } else if let Some(s) = left.get(&p.pid) {
             let root = below(&|q| !left.contains_key(&q.pid));
             let there = slow.agents.values().any(|n| n == s);
@@ -390,8 +392,6 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 owner: Owner::Before,
                 lock: None,
             }
-        } else if let Some(o) = other {
-            Whose { root: o.key(), session: None, kind: Kind::OtherPh, heavy: false, owner: Owner::Unsure, lock: None }
         } else if is_ph(p) && (!in_ph || Some(p.ppid) == daemon) || above.contains(&p.pid) {
             Whose {
                 root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()),
@@ -716,6 +716,18 @@ mod tests {
             all.iter_mut().filter(|p| p.pid == home.0).for_each(|p| p.home = home.1);
         }
         assert_eq!(free(&all, &slow, &mut Memory::default(), &[70, 71]), [false, false]);
+    }
+
+    #[test]
+    fn a_ph_that_an_agent_started_is_another_ph_also_when_its_starter_is_gone() {
+        let (mut all, slow) = mac();
+        let m = &mut Memory::default();
+        all.extend([p(36, 21, 36, "ph"), p(37, 36, 37, "zsh"), p(38, 37, 38, "shop")]);
+        look(&all, &slow, m);
+        all.iter_mut().filter(|p| p.pid == 36).for_each(|p| p.ppid = 1);
+        let r = look(&all, &slow, m);
+        assert_eq!((r[&36].n, r[&36].kind), (3, Kind::OtherPh));
+        assert_eq!(free(&all, &slow, m, &[36, 37, 38]), [false; 3]);
     }
 
     #[test]

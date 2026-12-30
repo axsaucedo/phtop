@@ -356,7 +356,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     memory.daemon = sure.map(Proc::key);
     let daemon = sure.or_else(|| all.iter().find(top)).map(|p| p.pid);
     // With 2 of them and no agent the first one is only a guess.
-    let guess = sure.is_none() && all.iter().filter(top).count() > 1;
+    let guess = sure.is_none() && (all.iter().filter(top).count() > 1 || !slow.agents.is_empty());
     for (p, s) in all.iter().zip(&mine) {
         if let Some(s) = s {
             memory.groups.insert(p.pgid, s.clone());
@@ -621,6 +621,14 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn a_lone_second_ph_during_restart_is_only_a_guess() {
+        let (mut all, slow) = mac();
+        all.retain(|p| p.pid != 10);
+        all.extend([p(5, 1, 5, "ph"), p(6, 5, 6, "sh"), p(7, 6, 7, "reader")]);
+        assert_eq!(look(&all, &slow, &mut Memory::default())[&7].lock, Some("phtop can't tell for sure whose it is."));
     }
 
     #[test]

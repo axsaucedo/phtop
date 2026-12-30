@@ -220,7 +220,7 @@ def check(folder, ph_source):
                     keys(prompt({"five"}))
                     until("TERM survivor", lambda: re.search(rf"stayed\s+{pids['five']}\b", read()))
                     keys("f")
-                    force = prompt({"five"})
+                    prompt({"five"})
                     assert "SIGKILL" in read()
                     keys("y")
                     until("force cancelled", lambda: state() != "blocked")

@@ -346,7 +346,7 @@ mod tests {
             looks += 1;
             step("look").map(|()| looks <= shown)
         };
-        let ok = steps(say, "End 2?", Duration::from_millis(50), seen, || step("quiet"), || step("digits").map(|()| "0273".into()), &step).map(drop).is_ok();
+        let ok = steps(say, "End 2?", Duration::from_millis(50), seen, || step("quiet"), || step("digits").map(|()| "0273".into()), step).map(drop).is_ok();
         let mut all = DID.take();
         all.dedup();
         (ok, all)

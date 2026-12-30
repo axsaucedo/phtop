@@ -446,6 +446,7 @@ if PART == "--late":
         os.remove(calm)
 
     # 5. In a long hold 1 run at a time goes
+    guard.IDLE = 0  # here the place counts, and not what else runs on the Mac
     guard.hold(time.time() + 600, True)
     one = subprocess.Popen([guard.PH, "heavy", "sleep", "20"], stdout=subprocess.DEVNULL, stderr=open(X + "/err-one", "w"))
     until = time.time() + 180
@@ -461,6 +462,7 @@ if PART == "--late":
     ok("and goes after it", came, err)
     one.wait()
     guard.free()
+    guard.IDLE = 40
 
     # 6. It comes back when its process is killed
     loop = subprocess.Popen(["/bin/sh", HERE + "/run.sh"], stderr=subprocess.DEVNULL, env={**os.environ, "GUARD_TELL": STANDIN}, start_new_session=True)

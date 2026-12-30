@@ -17,6 +17,7 @@ CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
 NEAR, LONG = 300, 3600  # with fewer seconds left a hold is written anew; after so many 1 run at a time may go, and the phantom hears of it
+IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by itself
 TRIAL = {"minutes": 60, "said": 3, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
@@ -134,7 +135,7 @@ def hold(until, long=False):
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
-            h.write(f"{first} 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
         if now == "anew" and look() in ("anew", "holds"):
             os.replace(new, CALM)
         else:

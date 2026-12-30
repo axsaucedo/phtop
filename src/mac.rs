@@ -15,6 +15,8 @@ pub enum Home {
     /// In a folder that belongs to macOS.
     System,
     Floor,
+    /// macOS gives no path, as when the file was replaced while it runs.
+    Unknown,
 }
 
 #[derive(Clone, Default, Debug)]
@@ -112,7 +114,9 @@ fn path(pid: i32) -> String {
 
 fn home(path: &str) -> Home {
     let apps = path.contains("/System/Applications/");
-    if path.contains("/shipped/floor/") {
+    if path.is_empty() {
+        Home::Unknown
+    } else if path.contains("/shipped/floor/") {
         Home::Floor
     } else if !apps && ["/System/", "/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/"].iter().any(|p| path.starts_with(p)) {
         Home::System
@@ -122,9 +126,9 @@ fn home(path: &str) -> Home {
 }
 
 /// A program can become another one and keep its number and its start, as the Floor does, which begins as a script. Then its path is
-/// asked again.
+/// asked again, and also as long as there was none.
 fn home_of(known: Option<&(Exe, Home)>, exe: Exe, path: impl Fn() -> String) -> Home {
-    known.filter(|k| k.0 == exe).map_or_else(|| home(&path()), |k| k.1)
+    known.filter(|k| k.0 == exe && k.1 != Home::Unknown).map_or_else(|| home(&path()), |k| k.1)
 }
 
 /// The folder that it works in. It is only compared, never kept.
@@ -296,6 +300,9 @@ mod tests {
         let script = home_of(None, [1; 16], || "/bin/sh".into());
         assert_eq!(script, Home::Other);
         let known = ([1; 16], script);
+        let none = home_of(None, [3; 16], String::new);
+        assert_eq!(none, Home::Unknown);
+        assert_eq!(home_of(Some(&([3; 16], none)), [3; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
         assert_eq!(home_of(Some(&known), [2; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
         assert_eq!(home_of(Some(&known), [1; 16], || panic!("the path is asked once for each file")), Home::Other);
     }

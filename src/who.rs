@@ -299,6 +299,9 @@ fn lock(k: &Known) -> Option<&'static str> {
     if k.above {
         return Some("An agent runs below it, and would end with it.");
     }
+    if k.home == Home::Unknown {
+        return Some("macOS doesn't say which file it runs.");
+    }
     match k.owner {
         Owner::Outside if k.home == Home::Other => None,
         Owner::Outside => Some(Kind::Mac.says()),
@@ -401,10 +404,11 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         } else {
             let stop = |q: &Proc| Some(q.pid) == daemon;
             let root = below(&stop);
+            let place = if in_ph { folder(root.pid) } else { String::new() };
             let kind = if line(&at, p).any(|q| q.home == Home::Floor) {
                 Kind::Floor
             } else if in_ph {
-                if folder(root.pid).ends_with("/plugins/phtop") { Kind::Guard } else { Kind::InPh }
+                if place.ends_with("/plugins/phtop") { Kind::Guard } else { Kind::InPh }
             } else if root.home == Home::System {
                 Kind::Mac
             } else if !root.mine {
@@ -413,7 +417,14 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 Kind::Yours
             };
             let owner = if in_ph {
-                if Some(p.ppid) == daemon { Owner::PaneItself } else { Owner::Pane }
+                // Without its folder it could be the guard.
+                if place.is_empty() {
+                    Owner::Unsure
+                } else if Some(p.ppid) == daemon {
+                    Owner::PaneItself
+                } else {
+                    Owner::Pane
+                }
             } else if line(&at, p).any(is_ph) {
                 Owner::Unsure
             } else {
@@ -552,7 +563,7 @@ mod tests {
     }
 
     fn look(all: &[Proc], slow: &Slow, m: &mut Memory) -> HashMap<i32, Row> {
-        let folder = |pid| if pid == 60 { "/x/plugins/phtop".into() } else { String::new() };
+        let folder = |pid| if pid == 60 { "/x/plugins/phtop".into() } else { "/x".into() };
         rows(all, slow, m, false, &folder).into_iter().map(|r| (r.key.0, r)).collect()
     }
 
@@ -692,6 +703,19 @@ mod tests {
         let r = look(&all, &slow, m);
         assert_eq!((r[&5].n, r[&5].kind, r[&10].kind), (3, Kind::OtherPh, Kind::Ph));
         assert_eq!(free(&all, &slow, m, &[5, 6, 7]), [false; 3]);
+    }
+
+    #[test]
+    fn what_has_no_path_or_no_folder_is_locked() {
+        let (mut all, slow) = mac();
+        let lost = |pid| if pid == 60 { String::new() } else { "/x".into() }; // the guard's folder can't be read
+        let r = rows(&all, &slow, &mut Memory::default(), false, &lost);
+        let is = |pid| r.iter().find(|r| r.key.0 == pid).is_some_and(|r| r.lock.is_none());
+        assert_eq!((is(61), is(97)), (false, true));
+        for home in [(70, Home::Unknown), (71, Home::System)] {
+            all.iter_mut().filter(|p| p.pid == home.0).for_each(|p| p.home = home.1);
+        }
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[70, 71]), [false, false]);
     }
 
     #[test]

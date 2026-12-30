@@ -1,0 +1,417 @@
+//! Whose a program is: which session of ph started it, and what it is. The rules are those of phtop/measure.py.
+use crate::json::Json;
+use crate::mac::{self, Home, Key, Proc, Said};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Instant;
+
+#[derive(Clone, Default, Debug)]
+pub struct Pane {
+    pub name: String,
+    pub about: String,
+    pub state: String,
+}
+
+#[derive(Clone, Default)]
+pub struct Guard {
+    /// Empty if it doesn't run.
+    pub mode: String,
+    pub minutes: u64,
+    pub holds: bool,
+    /// Seconds to connect, the slower of its 2 addresses.
+    pub connect: Option<f64>,
+}
+
+/// What other programs and files say. It takes longer than a look, so a thread of its own asks every 10 seconds.
+#[derive(Clone, Default)]
+pub struct Slow {
+    pub said: HashMap<i32, Said>,
+    pub at: Option<Instant>,
+    /// By name.
+    pub panes: HashMap<String, Pane>,
+    /// The process of each agent, and its pane.
+    pub agents: HashMap<i32, String>,
+    /// None if ph gave no answer.
+    pub ph_at: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
+pub enum Kind {
+    Yours,
+    InPh,
+    Agent,
+    Resting,
+    InHeavy,
+    PastHeavy,
+    Detached,
+    LeftOver,
+    Ph,
+    Floor,
+    Guard,
+    Mac,
+    Others,
+}
+
+impl Kind {
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Yours => "yours",
+            Kind::InPh => "in ph",
+            Kind::Agent => "",
+            Kind::Resting => "resting",
+            Kind::InHeavy => "in ph heavy",
+            Kind::PastHeavy => "past ph heavy",
+            Kind::Detached => "detached",
+            Kind::LeftOver => "left over",
+            Kind::Ph => "ph itself",
+            Kind::Floor => "the Floor",
+            Kind::Guard => "the guard",
+            Kind::Mac => "macOS",
+            Kind::Others => "another user's",
+        }
+    }
+    pub fn says(self) -> &'static str {
+        match self {
+            Kind::Yours => "A program of yours, outside of ph.",
+            Kind::InPh => "It runs in ph, and no session of an agent started it.",
+            Kind::Agent => "An agent or a program that it started.",
+            Kind::Resting => "The agent has nothing to do now.",
+            Kind::InHeavy => "A run that waits its turn by ph heavy.",
+            Kind::PastHeavy => "It has used a whole core for 6 seconds, and not through ph heavy.",
+            Kind::Detached => "Its session is there, but what started it has ended.",
+            Kind::LeftOver => "The session that started it has ended.",
+            Kind::Ph => "ph. If it ends, all sessions end.",
+            Kind::Floor => "The page with the cards beside the phantom.",
+            Kind::Guard => "The guard of the Mac. It goes on when this screen closes.",
+            Kind::Mac => "It belongs to macOS.",
+            Kind::Others => "It belongs to another user, so its size is asked only every 10 seconds.",
+        }
+    }
+    /// It can't be chosen.
+    pub fn locked(self) -> bool {
+        self >= Kind::Ph
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub key: Key,
+    pub name: String,
+    /// How many programs it is.
+    pub n: usize,
+    pub session: String,
+    pub piece: String,
+    pub cores: f64,
+    pub mem: u64,
+    pub disk: f64,
+    pub age: u64,
+    pub kind: Kind,
+    /// In the tree.
+    pub depth: usize,
+    pub parts: Vec<(String, i32, f64, u64)>,
+    pub ended: bool,
+}
+
+/// What has to be kept from look to look.
+#[derive(Default)]
+pub struct Memory {
+    owners: HashMap<Key, String>,   // a program whose session ended still has a name
+    groups: HashMap<i32, String>,   // process group: a program that was let go by its parent is still in its group
+    busy: HashMap<Key, u8>,         // looks in a row with a whole core
+    folders: HashMap<Key, Kind>,    // of the programs right under ph
+}
+
+fn out(cmd: &str, args: &[&str]) -> Option<String> {
+    let o = Command::new(cmd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// `4-03:02:01`, `02:01` or `61:02.55` in seconds.
+fn seconds(t: &str) -> f64 {
+    let (days, rest) = t.split_once('-').unwrap_or(("0", t));
+    days.parse::<f64>().unwrap_or(0.0) * 86400.0 + rest.split(':').fold(0.0, |s, p| s * 60.0 + p.parse::<f64>().unwrap_or(0.0))
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
+}
+
+pub fn ph_dir() -> PathBuf {
+    std::env::var_os("PH_DIR").filter(|d| !d.is_empty()).map_or_else(|| home().join(".ph"), PathBuf::from)
+}
+
+fn read(p: &Path) -> Option<Json> {
+    Json::read(&std::fs::read_to_string(p).ok()?)
+}
+
+/// The process of each agent that has a pane. Of Copilot only the names of files are read, never a content.
+fn agents(by_session: &HashMap<String, String>) -> HashMap<i32, String> {
+    let mut found = HashMap::new();
+    for f in std::fs::read_dir(home().join(".claude/sessions")).into_iter().flatten().flatten() {
+        let Some(j) = read(&f.path()) else { continue };
+        if let (Some(pane), Some(pid)) = (by_session.get(j.get("sessionId").str()), j.get("pid").num()) {
+            found.insert(pid as i32, pane.clone());
+        }
+    }
+    let copilot = home().join(".copilot/session-state");
+    for (session, pane) in by_session.iter().filter(|(s, _)| !s.contains('/')) {
+        for f in std::fs::read_dir(copilot.join(session)).into_iter().flatten().flatten() {
+            let name = f.file_name();
+            let pid = name.to_str().and_then(|n| n.strip_prefix("inuse.")?.strip_suffix(".lock")?.parse().ok());
+            if let Some(pid) = pid {
+                found.entry(pid).or_insert_with(|| pane.clone());
+            }
+        }
+    }
+    found
+}
+
+impl Slow {
+    pub fn ask(&mut self) {
+        let mut said = HashMap::new();
+        for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss=,comm="]).unwrap_or_default().lines() {
+            let mut rest = line;
+            let mut word = || {
+                rest = rest.trim_start();
+                let (w, r) = rest.split_once(' ').unwrap_or((rest, ""));
+                rest = r;
+                w
+            };
+            let (pid, age, cpu, rss) = (word(), word(), word(), word());
+            let Ok(pid) = pid.parse() else { continue };
+            let name = mac::named(pid, rest.trim());
+            said.insert(pid, Said { age: seconds(age) as u64, cpu: seconds(cpu), mem: rss.parse::<u64>().unwrap_or(0) * 1024, name });
+        }
+        if !said.is_empty() {
+            (self.said, self.at) = (said, Some(Instant::now()));
+        }
+        let ph = std::env::var("PH_BIN").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "ph".into());
+        let Some(all) = out(&ph, &["ls", "--json"]).and_then(|s| Json::read(&s)) else { return };
+        let word = |p: &Json, k: &str| p.get(k).str().to_string();
+        self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { name: word(p, "pane"), about: word(p, "about"), state: word(p, "state") })).collect();
+        let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
+        self.agents = agents(&by_session);
+        self.ph_at = Some(Instant::now());
+    }
+}
+
+/// From the 2 files of the guard. One that is older than 3 minutes says nothing of now.
+pub fn guard() -> Guard {
+    let dir = ph_dir().join("plugins-data/phtop");
+    let Some(now) = read(&dir.join("now.json")) else { return Guard::default() };
+    if now.get("t").num().is_none_or(|t| mac::now() as f64 - t > 180.0) {
+        return Guard::default();
+    }
+    let state = read(&dir.join("state.json")).filter(|s| !s.get("mode").str().is_empty());
+    let g = state.as_ref().unwrap_or_else(|| now.get("guard"));
+    Guard {
+        mode: g.get("mode").str().into(),
+        minutes: g.get("minutes").num().unwrap_or(0.0) as u64,
+        holds: now.get("guard").get("holds") == &Json::Bool(true),
+        connect: now.get("connect").list().iter().filter_map(Json::num).reduce(f64::max),
+    }
+}
+
+struct Whose {
+    root: Key,
+    session: Option<String>,
+    kind: Kind,
+    heavy: bool,
+}
+
+const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "env", "ph", "timeout", "caffeinate"];
+
+/// Each program with its owner. `folder` says where one works.
+fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) -> String) -> Vec<Whose> {
+    let at: HashMap<i32, &Proc> = all.iter().map(|p| (p.pid, p)).collect();
+    let up = |p: &Proc| at.get(&p.ppid).copied().filter(|q| q.pid > 1 && q.pid != p.pid);
+    let line = |p| std::iter::successors(Some(p), |q| up(q)).take(50);
+    let is_ph = |p: &Proc| p.name == "ph";
+    let agent = |p: &Proc| line(p).find_map(|q| slow.agents.get(&q.pid)).cloned();
+    let mine: Vec<Option<String>> = all.iter().map(agent).collect();
+    for (p, s) in all.iter().zip(&mine) {
+        if let Some(s) = s {
+            memory.groups.insert(p.pgid, s.clone());
+        }
+    }
+    let (groups, keys): (HashSet<i32>, HashSet<Key>) = (all.iter().map(|p| p.pgid).collect(), all.iter().map(Proc::key).collect());
+    memory.groups.retain(|g, _| groups.contains(g));
+    memory.folders.retain(|k, _| keys.contains(k));
+    let mut kept = HashMap::new();
+    let mut left = HashMap::new();
+    for (p, s) in all.iter().zip(&mine) {
+        let lost = || memory.owners.get(&p.key()).or_else(|| memory.groups.get(&p.pgid)).cloned();
+        if let Some(name) = s.clone().or_else(|| lost().inspect(|n| drop(left.insert(p.pid, n.clone())))) {
+            kept.insert(p.key(), name);
+        }
+    }
+    memory.owners = kept;
+    let daemon = all.iter().find(|p| is_ph(p) && p.ppid <= 1).map(|p| p.pid);
+    // The shell of a pane that an agent runs in belongs to ph: with it the session would end.
+    let above: HashSet<i32> = slow.agents.keys().filter_map(|a| at.get(a)).flat_map(|a| line(a).skip(1).map(|q| q.pid)).collect();
+    let mut found = Vec::new();
+    for (p, session) in all.iter().zip(mine) {
+        let below = |stop: &dyn Fn(&Proc) -> bool| line(p).take_while(|q| !stop(q)).last().unwrap_or(p);
+        let w = if let Some(s) = session {
+            let root = below(&|q| slow.agents.contains_key(&q.pid)); // the agent itself has none below it, so it is its own
+            let heavy = line(p).take_while(|q| !slow.agents.contains_key(&q.pid)).any(is_ph);
+            let rests = slow.panes.get(&s).is_some_and(|p| p.state == "done" || p.state == "idle");
+            let kind = if heavy { Kind::InHeavy } else if rests && slow.agents.contains_key(&p.pid) { Kind::Resting } else { Kind::Agent };
+            Whose { root: root.key(), session: Some(s), kind, heavy }
+        } else if let Some(s) = left.get(&p.pid) {
+            let root = below(&|q| !left.contains_key(&q.pid));
+            let there = slow.agents.values().any(|n| n == s);
+            Whose { root: root.key(), session: Some(s.clone()), kind: if there { Kind::Detached } else { Kind::LeftOver }, heavy: false }
+        } else if is_ph(p) || above.contains(&p.pid) && daemon.is_some_and(|d| line(p).any(|q| q.pid == d)) {
+            Whose { root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()), session: None, kind: Kind::Ph, heavy: false }
+        } else {
+            let root = below(&is_ph);
+            let kind = if line(p).any(|q| q.home == Home::Floor) {
+                Kind::Floor
+            } else if up(root).is_some_and(|q| Some(q.pid) == daemon) {
+                *memory.folders.entry(root.key()).or_insert_with(|| if folder(root.pid).ends_with("/plugins/phtop") { Kind::Guard } else { Kind::InPh })
+            } else if root.home == Home::System {
+                Kind::Mac
+            } else if !root.mine {
+                Kind::Others
+            } else {
+                Kind::Yours
+            };
+            Whose { root: root.key(), session: None, kind, heavy: false }
+        };
+        found.push(w);
+    }
+    found
+}
+
+/// The rows of the table: a program with all that it started is one, or in the tree each by itself.
+pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: &dyn Fn(i32) -> String) -> Vec<Row> {
+    let whose = whose(all, slow, memory, folder);
+    let mut parts: HashMap<Key, Vec<usize>> = HashMap::new();
+    whose.iter().enumerate().for_each(|(i, w)| parts.entry(w.root).or_default().push(i));
+    let at: HashMap<i32, usize> = all.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+    let mut busy = HashMap::new();
+    let mut rows = Vec::new();
+    for (key, group) in parts {
+        let Some(root) = at.get(&key.0).copied() else { continue };
+        let is_agent = slow.agents.contains_key(&key.0);
+        let mut kind = whose[root].kind;
+        if group.iter().any(|i| whose[*i].heavy) {
+            kind = Kind::InHeavy;
+        }
+        let cores: f64 = group.iter().map(|i| all[*i].cores).sum::<f64>().max(0.0);
+        if kind == Kind::Agent && !is_agent {
+            let looks = memory.busy.get(&key).copied().unwrap_or(0);
+            let looks = if looks >= 3 { 3 } else if cores >= 1.0 { looks + 1 } else { 0 };
+            busy.insert(key, looks);
+            if looks >= 3 {
+                kind = Kind::PastHeavy;
+            }
+        }
+        let session = whose[root].session.clone().unwrap_or_default();
+        let piece = slow.panes.get(&session).map_or(String::new(), |p| p.about.clone());
+        let session = if kind == Kind::LeftOver { format!("{session}, ended") } else { session };
+        let mut sorted = group.clone();
+        sorted.sort_by_key(|i| (std::cmp::Reverse(all[*i].mem), all[*i].pid));
+        let one = |i: usize, kind: Kind| {
+            let p = &all[i];
+            let part = vec![(p.name.clone(), p.pid, p.cores.max(0.0), p.mem)];
+            Row { key: p.key(), name: p.name.clone(), n: 1, session: session.clone(), piece: piece.clone(), cores: p.cores.max(0.0), mem: p.mem, disk: p.disk, age: p.age, kind, depth: 0, parts: part, ended: false }
+        };
+        if tree {
+            // Below a program of macOS or of another user each says for itself what it is.
+            rows.extend(group.iter().map(|i| one(*i, kind)));
+            continue;
+        }
+        // A shell only starts the program that counts, so the row has that one's name.
+        let mut top = root;
+        while SHELLS.contains(&all[top].name.as_str()) && kind != Kind::Ph {
+            let mut under = sorted.iter().filter(|i| all[**i].ppid == all[top].pid);
+            let Some(next) = under.clone().find(|i| !SHELLS.contains(&all[**i].name.as_str())).or_else(|| under.next()) else { break };
+            top = *next;
+        }
+        let mut r = one(root, kind);
+        r.name = if SHELLS.contains(&all[top].name.as_str()) { all[root].name.clone() } else { all[top].name.clone() };
+        (r.n, r.cores) = (group.len(), cores);
+        r.mem = group.iter().map(|i| all[*i].mem).sum();
+        r.disk = group.iter().map(|i| all[*i].disk).sum();
+        r.parts = sorted.iter().map(|i| (all[*i].name.clone(), all[*i].pid, all[*i].cores.max(0.0), all[*i].mem)).collect();
+        rows.push(r);
+    }
+    memory.busy = busy;
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(pid: i32, ppid: i32, pgid: i32, name: &str) -> Proc {
+        Proc { pid, ppid, pgid, start: pid as u64 * 10, mine: true, name: name.into(), mem: 100, ..Default::default() }
+    }
+
+    /// launchd, ph with a pane of an agent (its shell, the agent, a test through ph heavy, a server), the Floor, the guard and an app.
+    fn mac() -> (Vec<Proc>, Slow) {
+        let mut all = vec![p(1, 0, 1, "launchd"), p(10, 1, 10, "ph"), p(20, 10, 20, "zsh"), p(21, 20, 21, "agent")];
+        all.extend([p(30, 21, 30, "zsh"), p(31, 30, 30, "ph"), p(32, 31, 30, "test-shop"), p(40, 21, 40, "server"), p(41, 40, 40, "helper")]);
+        all.extend([p(50, 10, 50, "board"), p(60, 10, 60, "sh"), p(61, 60, 60, "python3"), p(70, 1, 70, "browser"), p(71, 70, 70, "tab"), p(80, 1, 80, "indexer")]);
+        all[9].home = Home::Floor;
+        all[14].home = Home::System;
+        let mut slow = Slow::default();
+        slow.agents.insert(21, "lantern-shop".into());
+        slow.panes.insert("lantern-shop".into(), Pane { name: "lantern-shop".into(), about: "y12".into(), state: "working".into() });
+        (all, slow)
+    }
+
+    fn look(all: &[Proc], slow: &Slow, m: &mut Memory) -> HashMap<i32, Row> {
+        let folder = |pid| if pid == 60 { "/x/plugins/phtop".into() } else { String::new() };
+        rows(all, slow, m, false, &folder).into_iter().map(|r| (r.key.0, r)).collect()
+    }
+
+    #[test]
+    fn each_program_has_its_session_and_what_it_is() {
+        let (all, slow) = mac();
+        let r = look(&all, &slow, &mut Memory::default());
+        let is = |pid: i32| (r[&pid].name.as_str(), r[&pid].n, r[&pid].session.as_str(), r[&pid].kind);
+        assert_eq!(is(21), ("agent", 1, "lantern-shop", Kind::Agent));
+        assert_eq!(is(30), ("test-shop", 3, "lantern-shop", Kind::InHeavy));
+        assert_eq!(is(40), ("server", 2, "lantern-shop", Kind::Agent));
+        assert_eq!(is(10), ("ph", 2, "", Kind::Ph)); // with the shell of the pane
+        assert_eq!(is(50), ("board", 1, "", Kind::Floor));
+        assert_eq!(is(60), ("python3", 2, "", Kind::Guard));
+        assert_eq!(is(70), ("browser", 2, "", Kind::Yours));
+        assert_eq!(is(80), ("indexer", 1, "", Kind::Mac));
+        assert_eq!(r[&30].piece, "y12");
+        for pid in [10, 50, 60, 80] {
+            assert!(r[&pid].kind.locked());
+        }
+    }
+
+    #[test]
+    fn a_program_whose_session_ended_is_left_over_and_a_new_one_with_its_number_is_not() {
+        let (mut all, mut slow) = mac();
+        let mut m = Memory::default();
+        look(&all, &slow, &mut m);
+        all.retain(|p| ![20, 21, 30, 31, 32].contains(&p.pid));
+        slow.agents.clear();
+        all.iter_mut().filter(|p| p.pid == 40).for_each(|p| p.ppid = 1);
+        let r = look(&all, &slow, &mut m);
+        assert_eq!((r[&40].session.as_str(), r[&40].kind, r[&40].n), ("lantern-shop, ended", Kind::LeftOver, 2));
+        all.retain(|p| p.pid != 41 && p.pid != 40);
+        all.push(Proc { start: 999, ..p(40, 1, 45, "other") });
+        assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Yours);
+    }
+
+    #[test]
+    fn past_ph_heavy_is_said_after_3_looks_with_a_core() {
+        let (mut all, slow) = mac();
+        let mut m = Memory::default();
+        all[7].cores = 1.5; // the server
+        all[6].cores = 3.0; // the test in ph heavy
+        look(&all, &slow, &mut m);
+        assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Agent);
+        let r = look(&all, &slow, &mut m);
+        assert_eq!((r[&40].kind, r[&30].kind), (Kind::PastHeavy, Kind::InHeavy));
+    }
+}

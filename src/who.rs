@@ -272,8 +272,9 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     for (p, s) in all.iter().zip(&mine) {
         if let Some(s) = s {
             kept.insert(p.key(), s.clone());
-        } else if !above.contains(&p.pid) && Some(p.pid) != daemon {
-            // It was a session's before, or is in the group of one, and nothing of the session is above it any more.
+        } else if !line(&at, p).any(|q| Some(q.pid) == daemon) {
+            // It was a session's before, or is in the group of one, and nothing is above it any more. What still has ph above it, such as
+            // the shell of a pane whose agent has ended, isn't left over.
             if let Some(s) = memory.owners.get(&p.key()).or_else(|| memory.groups.get(&p.pgid)) {
                 kept.insert(p.key(), s.clone());
                 left.insert(p.pid, s.clone());
@@ -472,6 +473,19 @@ mod tests {
         all.retain(|p| p.pid != 41 && p.pid != 40);
         all.push(Proc { start: 999, ..p(40, 1, 45, "other") });
         assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Yours);
+    }
+
+    #[test]
+    fn the_shell_of_a_pane_is_not_left_over_when_its_agent_has_ended() {
+        let (mut all, mut slow) = mac();
+        let mut m = Memory::default();
+        look(&all, &slow, &mut m);
+        all.retain(|p| ![21, 30, 31, 32].contains(&p.pid));
+        slow.agents.clear();
+        all.iter_mut().filter(|p| p.pid == 40).for_each(|p| (p.ppid, p.pgid) = (1, 20)); // in the group of the shell and the agent
+        let r = look(&all, &slow, &mut m);
+        assert_eq!((r[&20].session.as_str(), r[&20].kind), ("", Kind::InPh));
+        assert_eq!(r[&40].kind, Kind::LeftOver);
     }
 
     #[test]

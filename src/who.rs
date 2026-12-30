@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 pub struct Pane {
     pub about: String,
     pub state: String,
+    /// The phantom's own, as ph says it.
+    pub phantom: bool,
 }
 
 #[derive(Clone, Default)]
@@ -188,6 +190,13 @@ fn wrote(pid: i32, f: &std::fs::DirEntry) -> bool {
     at.zip(mac::began(pid)).is_some_and(|(at, began)| began <= at.as_secs() + 1)
 }
 
+/// What `ph ls --json` says of each pane.
+fn panes(all: &Json) -> HashMap<String, Pane> {
+    let word = |p: &Json, k: &str| p.get(k).str().to_string();
+    let pane = |p: &Json| Pane { about: word(p, "about"), state: word(p, "state"), phantom: p.get("phantom") == &Json::Bool(true) };
+    all.list().iter().map(|p| (word(p, "pane"), pane(p))).collect()
+}
+
 impl Slow {
     pub fn ask(&mut self) {
         let mut said = HashMap::new();
@@ -210,7 +219,7 @@ impl Slow {
         let asked = Instant::now();
         let Some(all) = out(&ph, &["ls", "--json"]).and_then(|s| Json::read(&s)) else { return };
         let word = |p: &Json, k: &str| p.get(k).str().to_string();
-        self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { about: word(p, "about"), state: word(p, "state") })).collect();
+        self.panes = panes(&all);
         let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
         let mut found = agents(&by_session);
         // After /clear the agent's file has the new session before ph has it. As long as its program runs it keeps its pane.
@@ -278,6 +287,8 @@ struct Known {
     /// It belongs to this user, so its start is known too.
     mine: bool,
     ph: bool,
+    /// It is the phantom's agent, or was started by it. Which of these keep the phantom alive phtop can't tell, so it is all of them.
+    phantom: bool,
     /// An agent runs below it.
     above: bool,
     /// ph has said which sessions there are, a short time ago and since it began.
@@ -292,6 +303,9 @@ fn lock(k: &Known) -> Option<&'static str> {
     }
     if !k.mine {
         return Some(Kind::Others.says());
+    }
+    if k.phantom {
+        return Some("The phantom leads all sessions.");
     }
     if k.ph {
         return Some("It is a part of ph.");
@@ -463,7 +477,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
     }
     for (p, w) in all.iter().zip(&mut found) {
-        w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), above: above.contains(&p.pid), told, home: p.home });
+        let phantom = w.session.as_ref().and_then(|s| slow.panes.get(s)).is_some_and(|p| p.phantom);
+        w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), phantom, above: above.contains(&p.pid), told, home: p.home });
     }
     found
 }
@@ -582,7 +597,7 @@ mod tests {
         all[14].home = Home::System;
         let mut slow = Slow::default();
         slow.agents.insert(21, "lantern-shop".into());
-        slow.panes.insert("lantern-shop".into(), Pane { about: "y12".into(), state: "working".into() });
+        slow.panes.insert("lantern-shop".into(), Pane { about: "y12".into(), state: "working".into(), phantom: false });
         slow.ph_at = Some(Instant::now());
         (all, slow)
     }
@@ -720,6 +735,29 @@ mod tests {
         let (all, slow) = mac();
         let r = look(&all, &slow, &mut Memory::default());
         assert_eq!((r[&21].agent, r[&40].agent, r[&70].agent), (true, false, false));
+    }
+
+    #[test]
+    fn the_phantom_is_locked_with_all_that_it_started() {
+        let (mut all, mut slow) = mac();
+        let m = &mut Memory::default();
+        all.extend([p(24, 10, 24, "zsh"), p(25, 24, 25, "agent")]); // another agent, which stays free as long as it isn't the phantom
+        slow.agents.insert(25, "glass-works".into());
+        let some = [21, 32, 40, 41, 25, 97, 70];
+        assert_eq!(free(&all, &slow, m, &some), [true; 7]);
+        slow.panes.get_mut("lantern-shop").unwrap().phantom = true;
+        assert_eq!(free(&all, &slow, m, &some), [false, false, false, false, true, true, true]);
+        assert_eq!(look(&all, &slow, m)[&21].lock, Some("The phantom leads all sessions."));
+        all.iter_mut().filter(|p| p.pid == 40).for_each(|p| p.ppid = 1); // let go by the phantom
+        assert_eq!(free(&all, &slow, m, &[40, 41]), [false; 2]);
+    }
+
+    #[test]
+    fn ph_ls_says_which_pane_is_the_phantoms() {
+        let said = r#"[{"pane":"a","about":"x","state":"idle","phantom":true},{"pane":"b","phantom":false},{"pane":"c"}]"#;
+        let panes = panes(&Json::read(said).unwrap());
+        assert_eq!((panes["a"].about.as_str(), panes["a"].state.as_str()), ("x", "idle"));
+        assert_eq!((panes["a"].phantom, panes["b"].phantom, panes["c"].phantom), (true, false, false));
     }
 
     #[test]

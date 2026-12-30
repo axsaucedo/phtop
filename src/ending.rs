@@ -142,7 +142,7 @@ impl Ending {
     }
 
     fn selection(&self, app: &App, force: bool) -> Result<Vec<Target>, &'static str> {
-        let targets = if force {
+        let mut targets: Vec<_> = if force {
             // By what is known of them now: once its parent has ended, a program is left over, and the question has to say so.
             self.survivors.iter().filter_map(|t| Target::from(app.rows.iter().find(|r| r.key == t.key)?)).collect()
         } else {
@@ -155,6 +155,8 @@ impl Ending {
         if targets.is_empty() {
             return Err(if force { "No survivors to force." } else { "Choose programs with space first." });
         }
+        // The youngest first, so a child before its parent: what a program started has another owner once that has ended, and would be left out.
+        targets.sort_by_key(|t| std::cmp::Reverse(t.key.1));
         Ok(targets)
     }
 
@@ -174,8 +176,7 @@ impl Ending {
         let _report = question::confirm(&pane, &msg, |code| screen(lines, code))?;
         let mut result = Vec::new();
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
-        // From below: what a program started has another owner once that has ended, and would be left out.
-        for t in targets.into_iter().rev() {
+        for t in targets {
             let fresh = || {
                 let mut slow = slow.clone();
                 let asked = Instant::now();
@@ -204,7 +205,6 @@ impl Ending {
             );
             result.push((t, sent));
         }
-        result.reverse();
         self.survivors.clear();
         self.pending = Some((Instant::now() + Duration::from_secs(3), result));
         Ok("Checking which programs stayed in three seconds.")
@@ -332,6 +332,24 @@ mod tests {
         assert_eq!((force[0].name.as_str(), force[0].others), ("other", "others may still use it"));
         app.rows.clear();
         assert!(ending.selection(&app, true).is_err());
+    }
+
+    #[test]
+    fn a_child_gets_its_signal_before_its_parent_however_the_table_is_sorted() {
+        let p = |pid, start| mac::Proc { pid, start, mine: true, name: "fixture".into(), ..Default::default() };
+        let mut app = App::new();
+        app.rows = who::rows(&[p(7, 30), p(9, 10), p(8, 20)], &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new());
+        app.rows.iter_mut().for_each(|r| r.lock = None);
+        app.chosen = app.rows.iter().map(|r| r.key).collect();
+        let mut ending = Ending::default();
+        for _ in 0..2 {
+            let starts = |force| ending.selection(&app, force).unwrap().iter().map(|t| t.key.1).collect::<Vec<_>>();
+            assert_eq!(starts(false), [30, 20, 10]);
+            app.rows.reverse();
+        }
+        ending.survivors = app.rows.iter().filter_map(Target::from).collect();
+        ending.survivors.sort_by_key(|t| t.key.1);
+        assert_eq!(ending.selection(&app, true).unwrap().iter().map(|t| t.key.1).collect::<Vec<_>>(), [30, 20, 10]);
     }
 
     #[test]

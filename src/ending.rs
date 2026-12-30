@@ -81,6 +81,7 @@ fn screen(mut lines: Vec<String>, code: &str) -> String {
     format!("{out}\r\n{edge}\x1b[?2026l")
 }
 
+/// The only way to a signal. Between the last look at the start and the signal are microseconds in which a number could go to another program.
 fn deliver(
     t: &Target,
     signal: i32,
@@ -168,7 +169,8 @@ impl Ending {
         let _report = question::confirm(&pane, &msg, |code| screen(lines, code))?;
         let mut result = Vec::new();
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
-        for t in targets {
+        // From below: what a program started has another owner once that has ended, and would be left out.
+        for t in targets.into_iter().rev() {
             let fresh = || {
                 let mut slow = slow.clone();
                 let asked = Instant::now();
@@ -197,6 +199,7 @@ impl Ending {
             );
             result.push((t, sent));
         }
+        result.reverse();
         self.survivors.clear();
         self.pending = Some((Instant::now() + Duration::from_secs(3), result));
         Ok("Checking which programs stayed in three seconds.")

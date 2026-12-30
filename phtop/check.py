@@ -222,6 +222,77 @@ def freed(before):
 
 
 ok("the log says free of its own calm, and not of a person's", freed("") == ["free"] and "free" not in freed("50 1 40 for a person\n"))
+
+
+# After an hour 1 run at a time may go, or a night with a long warning would stand still
+def words_of_calm(n):
+    start, tells = time.time(), guard.Rules()
+    [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(n)]
+    text = open(calm).read()
+    os.remove(calm)
+    return text.split()[:2]
+
+
+ok("in the 60th minute nothing may begin, after it 1 at a time", [words_of_calm(60), words_of_calm(62)] == [["0", "1"], ["120", "1"]], [words_of_calm(60), words_of_calm(62)])
+
+
+# The whole program for some made-up minutes, in a folder of its own
+def whole(data, kinds, at=0):
+    """. a quiet minute, w a warning of macOS, l a high load. What the phantom heard, and the last line of numbers."""
+    before, now, was = len(heard()), time.time() + 60 * at, (guard.DATA, guard.connect, guard.held_gb)
+    guard.DATA, guard.connect, guard.held_gb = data, lambda: [0.1, 0.1], lambda: 1.0
+    sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: (minute(t=now + 60 * i, own_seconds=0.5 * i, pressure=2 if k == "w" else 1, load=200 if k == "l" else 9) for i, k in enumerate(kinds)))
+    try:
+        guard.main()
+    finally:
+        sys.modules["measure"] = measure
+        guard.DATA, guard.connect, guard.held_gb = was
+    return heard()[before:]
+
+
+# Its own numbers go after 14 days, and nothing else does
+D = X + "/data-old"
+os.makedirs(D)
+day = lambda n: time.strftime("guard-%Y-%m-%d.jsonl", time.gmtime(time.time() - 86400 * n))
+stays = {day(1), day(13), "night-2026-01-01.jsonl", "guard-2026-01-01.jsonl.kept", "guard-notes.jsonl", day(41)}
+for f in stays | {day(15), day(40)}:
+    if f == day(41):
+        os.symlink(HEARD, f"{D}/{f}")
+    else:
+        open(f"{D}/{f}", "w").close()
+whole(D, ".")
+left = {f for f in os.listdir(D) if f.startswith(("guard-", "night-"))} - {day(0)}
+ok("its own numbers go after 14 days, and only those", left == stays, left ^ stays)
+
+# The trial ends by itself: after 60 minutes, 3 messages or 15 minutes of holding. Then it is quiet, also after a restart
+D = X + "/data-60"
+said = whole(D, "." * 59)
+ok("in 59 quiet minutes it says nothing", said == [], said)
+said = whole(D, "." * 5, 59)
+ok("a restart goes on with the trial, and the 60th minute ends it with 1 message", len(said) == 1 and "over after 60 minutes" in said[0] and "macOS never warned" in said[0] and "wrote nothing to you" in said[0], said)
+said = whole(D, "l" * 40 + "w" * 5, 64)
+ok("after it the guard is quiet and holds nothing, whatever happens", said == [] and not os.path.exists(calm), said)
+said = whole(X + "/data-3", "l" * 50)
+ok("3 messages end it", len(said) == 4 and "ended by 3 messages" in said[-1] and "(load)" in said[-1] and "32 minutes" in said[-1], said)
+said = whole(X + "/data-15", "." * 3 + "w" * 30)
+ok("15 minutes of holding end it, and let the runs go", len(said) == 1 and "ended by 15 minutes of holding" in said[0] and "over after 18 minutes" in said[0] and not os.path.exists(calm), said)
+ok("it says what it cost", "0.8% of 1 core" in said[0] if said else False, said)
+
+# What it may do is set by hand, and a fault there makes it quiet
+if hasattr(guard, "state"):
+    D = X + "/data-set"
+    put = lambda mode: subprocess.run([sys.executable, "-B", HERE + "/guard.py", "--set", mode], env={**os.environ, "GUARD_DATA": D}, timeout=10).returncode
+    ok("off, it only records", put("off") == 0 and whole(D, "lllwww") == [] and not os.path.exists(calm))
+    said = whole(D, "l" * 70) if put("on") == 0 else []
+    ok("on, it goes on without an end", len(said) == 5 and not any("trial" in x for x in said), said)
+    with open(D + "/state.json", "w") as h:
+        h.write('{"mode": ')
+    ok("a state that can't be read makes it quiet", whole(D, "lllwww") == [] and not os.path.exists(calm))
+    D, kept_state = X + "/data-full-2", guard.state
+    guard.state = lambda s=None, new=False: False if s else kept_state()
+    said = whole(D, "." * 70)
+    guard.state = kept_state
+    ok("where its state can't be written the trial ends all the same, with 1 message", len(said) == 1, said)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")
@@ -290,7 +361,21 @@ ok("and let go when its time is over", came, err)
 if os.path.exists(calm):
     os.remove(calm)
 
-# 5. It comes back when its process is killed
+# 5. In a long hold 1 run at a time goes
+guard.hold(time.time() + 600, True)
+one = subprocess.Popen([guard.PH, "heavy", "sleep", "20"], stdout=subprocess.DEVNULL, stderr=open(X + "/err-one", "w"))
+until = time.time() + 180
+while time.time() < until and not subprocess.run(["/usr/bin/pgrep", "-P", str(one.pid)], capture_output=True).stdout:
+    time.sleep(0.5)
+two = run()
+came, err = ended(two, 10)
+ok("after an hour of holding 1 run goes, and a second one waits for it", not came and time.time() < until, err)
+came, err = ended(two, 180)
+ok("and goes after it", came, err)
+one.wait()
+guard.free()
+
+# 6. It comes back when its process is killed
 loop = subprocess.Popen(["/bin/sh", HERE + "/run.sh"], stderr=subprocess.DEVNULL, env={**os.environ, "GUARD_TELL": STANDIN}, start_new_session=True)
 kids = lambda: [int(x) for x in subprocess.run(["/usr/bin/pgrep", "-P", str(loop.pid)], capture_output=True, text=True).stdout.split()]
 time.sleep(4)

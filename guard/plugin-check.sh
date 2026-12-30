@@ -7,8 +7,9 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 for f in target/release/ph target/tools/release/runner target/tools/release/phfake; do
   [ -x "$PH_SRC/$f" ] || { echo "not built: $f in ph's repository"; exit 1; }
 done
-W=$HERE/tmp/plugin
-rm -rf "$W"; mkdir -p "$W/workflows"
+mkdir -p "$HERE/tmp"
+W=$(mktemp -d "$HERE/tmp/plugin-XXXXXX")  # a new one each time, so nothing has to be deleted
+mkdir "$W/workflows"
 sed "s|@REPO@|$HERE|g" "$HERE/guard/plugin.wf" > "$W/workflows/guard.wf"
 cd "$PH_SRC"
 PH_RUNNER_TMP=$W/runner PH_BIN=$PH_SRC/target/release/ph PATH=$PH_SRC/target/tools/release:$PATH \

@@ -545,11 +545,21 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         }
         // A shell only starts the program that counts, so the row is that one: its name, its number, and what is ended if it is chosen.
         let mut top = root;
+        let mut leads = HashSet::new();
+        if SHELLS.contains(&all[root].name.as_str()) {
+            for &i in group.iter().filter(|i| !SHELLS.contains(&all[**i].name.as_str())) {
+                let mut child = i;
+                while child != root && leads.insert(child) {
+                    let Some(&parent) = at.get(&all[child].ppid) else { break };
+                    child = parent;
+                }
+            }
+        }
         while SHELLS.contains(&all[top].name.as_str()) && !matches!(kind, Kind::Ph | Kind::OtherPh) {
             // The one that began first, so that it stays the same one as long as it runs.
             let under = |shell: bool| {
-                let of = group.iter().filter(|i| all[**i].ppid == all[top].pid && SHELLS.contains(&all[**i].name.as_str()) == shell);
-                of.min_by_key(|i| all[**i].key().1)
+                let of = group.iter().filter(|i| all[**i].ppid == all[top].pid && (leads.contains(*i) || shell));
+                of.min_by_key(|i| (all[**i].start, all[**i].pid))
             };
             let Some(next) = under(false).or_else(|| under(true)) else { break };
             top = *next;
@@ -611,6 +621,14 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn an_earlier_script_keeps_its_row_in_a_pipe() {
+        let (mut all, slow) = mac();
+        all.push(p(98, 95, 95, "reader"));
+        let r = look(&all, &slow, &mut Memory::default());
+        assert_eq!((r[&97].name.as_str(), r[&97].n), ("own-test", 4));
     }
 
     #[test]

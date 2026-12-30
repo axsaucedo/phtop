@@ -16,6 +16,9 @@ install: build ## the screen to ~/.local/bin, where the plugin and every termina
 test-screen: build ## the rules of the screen, and the real one over programs that the check starts itself. About a minute
 	@mkdir -p tmp; cargo build --release --quiet --example stand-in && cargo test --release --quiet && $(PY) phtop/screen-check.py
 
+test-end: build ## ending in a private ph, with five programs owned by the check
+	@mkdir -p tmp; cargo build --release --quiet --example stand-in && cargo test --release --quiet && $(PY) phtop/end-check.py "$(PH_SRC)"
+
 test-key: build ## the key of the plugin opens the screen, in a ph of its own
 	@sh phtop/plugin-check.sh "$(PH_SRC)" screen.wf
 
@@ -37,4 +40,4 @@ test-plugin: ## ph takes it in, starts it again after a restart and lets it go, 
 lint: ## what a program can see without running it: names that don't exist, faults in the shell scripts and in the Rust
 	@ruff check --quiet --no-cache --select E9,F phtop && shellcheck phtop/*.sh phtop/phtop-screen && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings && echo "lint: clean"
 
-.PHONY: help build install test-screen test-key test test-hold test-late test-all test-plugin lint
+.PHONY: help build install test-screen test-end test-key test test-hold test-late test-all test-plugin lint

@@ -6,6 +6,11 @@ use std::time::{Duration, Instant};
 fn main() {
     let (args, end) = (std::env::args().skip(1).collect::<Vec<_>>(), Instant::now() + Duration::from_secs(120));
     let folder = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
+    if args == ["stay"] {
+        unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) };
+        std::thread::sleep(end - Instant::now());
+        return;
+    }
     if args == ["busy"] {
         while Instant::now() < end {
             std::hint::spin_loop();

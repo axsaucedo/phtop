@@ -2,3 +2,5 @@
 /target/
 /STATUS.md
 /.github/worktrees/
+# Recorded numbers hold names of sessions and programs
+*.jsonl

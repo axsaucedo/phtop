@@ -27,12 +27,12 @@ def out(*a):
 
 
 def named(pid, said):
-    """Its name of at most 32 letters. What ps says is the program's own word, and can be a whole command line: then macOS is asked."""
-    if " " not in said:
-        return said.split("/")[-1][:32]
+    """Its name of at most 32 letters, by macOS and never by the program itself, whose own word can be a command line. For programs of
+    others it is ucomm of ps, which macOS keeps too, with at most 16 letters."""
     b = ctypes.create_string_buffer(64)
-    lib.proc_name(pid, b, 64)
-    return b.value.decode(errors="replace")[:32] or "unknown"
+    if lib.proc_name(pid, b, 64) > 0:
+        return b.value.decode(errors="replace")[:32]
+    return said.strip()[:32] or "unknown"  # ps fills it up with blanks
 
 
 def seconds(t):
@@ -110,7 +110,7 @@ def disk():
 
 def snapshot(known=None):
     procs = {}
-    for line in out("ps", "-axo", "pid=,ppid=,time=,rss=,lstart=,pgid=,comm=").splitlines():
+    for line in out("ps", "-axo", "pid=,ppid=,time=,rss=,lstart=,pgid=,ucomm=").splitlines():
         f = line.split(None, 10)
         if len(f) == 11:
             procs[int(f[0])] = (int(f[1]), seconds(f[2]), int(f[3]) / 1024, " ".join(f[4:9]), named(int(f[0]), f[10]), int(f[9]))

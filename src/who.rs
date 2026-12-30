@@ -331,8 +331,13 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     let mine: Vec<Option<String>> = all.iter().map(|p| line(&at, p).find_map(|q| slow.agents.get(&q.pid)).cloned()).collect();
     // What stands above an agent, such as the shell of its pane, belongs to ph: with it the session would end.
     let above: HashSet<i32> = slow.agents.keys().filter_map(|a| at.get(a)).flat_map(|a| line(&at, a).skip(1).map(|q| q.pid)).collect();
+    // `ph heavy` and its run share a process group. What a ph starts in a pane has one of its own, and so has the caffeinate of ph heavy.
+    let heavy = |q: &Proc| {
+        let below = || all.iter().filter(|c| c.ppid == q.pid);
+        is_ph(q) && below().any(|c| c.pgid == q.pgid) && !below().any(|c| c.pgid != q.pgid && c.name != "caffeinate")
+    };
     // There can be a second ph, for tests. The real one is above the agents.
-    let top = |p: &&Proc| is_ph(p) && p.ppid <= 1;
+    let top = |p: &&Proc| is_ph(p) && p.ppid <= 1 && !heavy(p);
     let sure = all.iter().filter(top).find(|p| above.contains(&p.pid)).or_else(|| all.iter().find(|p| Some(p.key()) == memory.daemon));
     memory.daemon = sure.map(Proc::key);
     let daemon = sure.or_else(|| all.iter().find(top)).map(|p| p.pid);
@@ -392,7 +397,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 owner: Owner::Before,
                 lock: None,
             }
-        } else if is_ph(p) && (!in_ph || Some(p.ppid) == daemon) || above.contains(&p.pid) {
+        } else if is_ph(p) && !(p.ppid <= 1 && heavy(p)) && (!in_ph || Some(p.ppid) == daemon) || above.contains(&p.pid) {
             Whose {
                 root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()),
                 session: None,
@@ -409,6 +414,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 Kind::Floor
             } else if in_ph {
                 if place.ends_with("/plugins/phtop") { Kind::Guard } else { Kind::InPh }
+            } else if line(&at, p).any(heavy) {
+                Kind::InHeavy
             } else if root.home == Home::System {
                 Kind::Mac
             } else if !root.mine {
@@ -728,6 +735,24 @@ mod tests {
         let r = look(&all, &slow, m);
         assert_eq!((r[&36].n, r[&36].kind), (3, Kind::OtherPh));
         assert_eq!(free(&all, &slow, m, &[36, 37, 38]), [false; 3]);
+    }
+
+    #[test]
+    fn a_ph_heavy_whose_shell_has_ended_is_not_another_ph() {
+        let (mut all, slow) = mac();
+        let known = &mut Memory::default();
+        look(&all, &slow, known);
+        all.retain(|p| p.pid != 30);
+        all.iter_mut().filter(|p| p.pid == 31).for_each(|p| p.ppid = 1);
+        all.push(p(33, 31, 33, "caffeinate"));
+        all.swap(1, 4); // it stands before the real ph
+        assert_eq!(all[1].pid, 31);
+        // Seen below its agent before it is that session's, and else nobody's.
+        assert_eq!((look(&all, &slow, known)[&32].kind, free(&all, &slow, known, &[31, 32])), (Kind::Detached, vec![false, true]));
+        let new = &mut Memory::default();
+        let r = look(&all, &slow, new);
+        assert_eq!((r[&32].kind, r[&10].kind, r[&10].n), (Kind::InHeavy, Kind::Ph, 2));
+        assert_eq!(free(&all, &slow, new, &[31, 32]), [false, false]);
     }
 
     #[test]

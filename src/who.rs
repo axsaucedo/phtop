@@ -279,7 +279,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     for (p, s) in all.iter().zip(&mine) {
         if let Some(s) = s {
             kept.insert(p.key(), s.clone());
-        } else if !line(&at, p).any(|q| Some(q.pid) == daemon) {
+        } else if !above.contains(&p.pid) && !line(&at, p).any(|q| Some(q.pid) == daemon) {
             // It was a session's before, or is in the group of one, and nothing is above it any more. What still has ph above it, such as
             // the shell of a pane whose agent has ended, isn't left over.
             if let Some(s) = memory.owners.get(&p.key()).or_else(|| memory.groups.get(&p.pgid)) {
@@ -499,6 +499,13 @@ mod tests {
         let r = look(&all, &slow, &mut m);
         assert_eq!((r[&20].session.as_str(), r[&20].kind), ("", Kind::InPh));
         assert_eq!(r[&40].kind, Kind::LeftOver);
+    }
+
+    #[test]
+    fn the_shell_above_an_agent_is_not_left_over_when_no_ph_is_found() {
+        let (mut all, slow) = mac();
+        all.retain(|p| p.pid != 10);
+        assert!(!look(&all, &slow, &mut Memory::default()).values().any(|r| r.kind == Kind::Detached));
     }
 
     #[test]

@@ -83,12 +83,12 @@ fn input(until: Instant, buf: &mut [u8]) -> Result<usize> {
             return Err(CANCEL);
         }
         let left = until.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(0);
-        }
         let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-        let ready = unsafe { libc::poll(&mut fd, 1, left.as_millis().min(100) as i32 + 1) };
+        let ready = unsafe { libc::poll(&mut fd, 1, left.as_millis().min(100) as i32 + i32::from(!left.is_zero())) };
         if ready == 0 {
+            if left.is_zero() {
+                return Ok(0);
+            }
             continue;
         }
         if ready < 0 || fd.revents != libc::POLLIN {

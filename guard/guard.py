@@ -7,7 +7,7 @@ when the load is out of hand or connections hang. It ends no program and closes 
 
 GUARD_DATA is the folder of its numbers, HEAVY_DIR that of ph heavy, GUARD_TELL the program that gets the words to the phantom. The
 checks set them. PH_BIN and PH_DIR come from ph, which starts the guard as the feed of a plugin."""
-import fcntl, json, os, socket, subprocess, sys, threading, time
+import fcntl, json, os, re, socket, subprocess, sys, threading, time
 
 PH = os.environ.get("PH_BIN") or "ph"
 DIR = os.environ.get("PH_DIR") or os.path.expanduser("~/.ph")
@@ -80,16 +80,42 @@ def ours():
         return False
 
 
+def left():
+    """Seconds until calm is over, by the rule of calm() in ph's heavy.rs. None without an end that can be read: such a one holds on."""
+    try:
+        wrote = int(os.stat(CALM).st_mtime)
+        with open(CALM) as h:
+            said = h.read().split()
+    except (OSError, ValueError):
+        return None
+    if len(said) < 2 or not all(re.fullmatch("[0-9]+", w) for w in said[:2]):
+        return None
+    ends = []
+    for w in said[2:]:
+        if re.fullmatch("([01][0-9]|2[0-3]):[0-5][0-9]Z", w):
+            ahead = (int(w[:2]) * 3600 + int(w[3:5]) * 60 - wrote) % 86400
+            ends.append(0 if ahead > 72000 else wrote + ahead - int(time.time()))  # over 20 hours ahead: it was past already
+    return min(ends) if ends else None
+
+
+def look():
+    """What stands in the place of calm: "none", one to write "anew", or one that "stays"."""
+    is_ours, rest = ours(), left()
+    if is_ours is None:
+        return "none"
+    return "anew" if is_ours or rest is not None and rest <= 0 else "stays"
+
+
 def hold(until):
-    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is. It gets its name when its words are
-    in it: a half one would count as somebody else's for good."""
-    if ours() is False:
+    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is until its time is over. It gets its
+    name when its words are in it: a half one would count as somebody else's for good."""
+    if look() == "stays":
         return False
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
             h.write(f"0 1 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
-        if ours():
+        if look() == "anew":
             os.replace(new, CALM)
         else:
             os.link(new, CALM)  # refuses if somebody was faster

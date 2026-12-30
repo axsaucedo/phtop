@@ -154,6 +154,24 @@ def blind_round(kinds):
 said = [blind_round("xxxx.xxxx"), blind_round("x" * 5), blind_round("x" * 19), blind_round("x" * 20)]
 ok("4 blind minutes are no news, the 5th is, and it is said again after 15", [len(s) for s in said] == [0, 1, 1, 2], said)
 ok("it names the error", said[1] and "has seen nothing for 5 minutes" in said[1][0] and "IndexError" in said[1][0], said[1])
+# Somebody else's calm is replaced once ph heavy counts it as over, and never before
+def beside(text, age):
+    """Whether the guard holds beside a calm with these words that was written so long ago."""
+    with open(calm, "w") as h:
+        h.write(text + "\n")
+    os.utime(calm, (time.time() - age,) * 2)
+    guard.act(guard.Rules(), minute(pressure=2))
+    with open(calm) as h:
+        now = h.read()
+    os.remove(calm)
+    return guard.MARK in now, now == text + "\n"
+
+
+clock = lambda secs: time.strftime("%H:%MZ", time.gmtime(time.time() + secs))
+ok("one whose time is over is replaced", beside(f"0 1 40 {clock(-3600)} for a person", 7200) == (True, False))
+ok("one that was over when it was written, too", beside(f"0 1 40 {clock(-3600)} for a person", 0) == (True, False))
+stay = [beside(*x) for x in ((f"0 1 40 {clock(3600)} for a person", 7200), ("50 1 40 for a person", 900000), ("50 1 40 9:00Z for a person", 900000), ("50 1 25:00Z", 900000), ("", 900000), (f"for a person {clock(-3600)}", 7200))]
+ok("one with time left, without an end or with one that can't be read stays", stay == [(False, True)] * 6, stay)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

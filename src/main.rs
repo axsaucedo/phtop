@@ -195,7 +195,7 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
                 all.retain(|p| under.contains(&p.pid) && p.pid != me && !own.contains(&p.pid));
             }
             let rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
-            (app.machine, app.guard) = (mac::machine(), slow.guard.clone());
+            (app.machine, app.guard) = (mac::machine(), slow.guard.now());
             app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > SLOW * 4);
             app.states = slow.panes.iter().map(|(name, p)| (name.clone(), p.state.clone())).collect();
             app.update(rows);

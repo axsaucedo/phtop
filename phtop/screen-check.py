@@ -82,7 +82,7 @@ def start(name, script):
 
 def check(d):
     quiet = "exec -a {} sleep 120 & "
-    mine = {"lantern-shop": start("agent", "(exec -a test-shop /bin/bash -c 'while :; do :; done') & wait"),
+    mine = {"lantern-shop": start("agent", "(exec -a test-shop /bin/bash -c 'while [ $SECONDS -lt 120 ]; do :; done') & wait"),
             "harbour-map": start("agent", "(exec -a ph /bin/bash -c '(exec -a builder sleep 120) & wait') & wait"),
             "glass-works": start("agent", "".join(f"({quiet.format(n)[:-3]}) & " for n in ("one", "two", "three", "four", "five")) + "wait")}
     ph = start("ph", "sleep 120 & wait")

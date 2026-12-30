@@ -82,6 +82,11 @@ fn info<T>(pid: i32, what: c_int) -> Option<T> {
     }
 }
 
+/// When it began, in seconds since 1970. None if it isn't there or belongs to somebody else.
+pub fn began(pid: i32) -> Option<u64> {
+    info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|b| b.pbi_start_tvsec)
+}
+
 fn usage(pid: i32) -> Option<libc::rusage_info_v4> {
     // SAFETY: as above. The flavour is the one of this struct.
     unsafe {
@@ -217,9 +222,9 @@ impl Looks {
     }
 }
 
-/// The name of at most 32 letters. What ps says is the program's own word, and can be a whole command line: then macOS is asked.
+/// The name of at most 32 letters. What ps says is the program's own word, and can be a command line or an option with a password: then macOS is asked.
 pub fn named(pid: i32, said: &str) -> String {
-    if !said.contains(' ') {
+    if !said.contains(|c: char| c.is_whitespace() || c == '=') {
         return said.rsplit('/').next().unwrap_or_default().trim_start_matches('-').chars().take(32).collect();
     }
     let mut b = [0 as libc::c_char; 64];
@@ -273,5 +278,19 @@ pub fn machine() -> Machine {
         swap: swap.map_or(0.0, |s| s.xsu_used as f64 / GB),
         swap_total: swap.map_or(0.0, |s| s.xsu_total as f64 / GB),
         pressure: sysctl::<i32>(c"kern.memorystatus_vm_pressure_level").unwrap_or(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_that_could_be_a_command_line_is_not_shown() {
+        assert_eq!(named(-1, "/usr/bin/some-tool"), "some-tool");
+        assert_eq!(named(-1, "-zsh"), "zsh");
+        for said in ["tool --key abc", "--key=abc", "tool\tabc"] {
+            assert_eq!(named(-1, said), "unknown");
+        }
     }
 }

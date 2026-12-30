@@ -89,6 +89,8 @@ pub struct App {
     pub states: HashMap<String, String>,
     pub size: (usize, usize),
     pub quit: bool,
+    /// What the search leaves out. Asked anew only when rows may move, since a row can get other words while the person chooses.
+    hidden: HashSet<Key>,
     touched: Option<Instant>,
     moved: Option<Instant>,
 }
@@ -114,6 +116,7 @@ impl App {
             states: HashMap::new(),
             size: (80, 24),
             quit: false,
+            hidden: HashSet::new(),
             touched: None,
             moved: None,
         }
@@ -132,17 +135,26 @@ impl App {
                     *r = Row { depth: r.depth, ..n };
                 } else {
                     (r.ended, r.cores, r.disk, r.mem) = (true, 0.0, 0.0, 0);
+                }
+                if r.ended || r.kind.locked() {
                     self.chosen.remove(&r.key);
                 }
             }
             let mut rest: Vec<Row> = by.into_values().collect();
             rest.sort_by(|a, b| self.compare(a, b));
+            self.hidden.extend(rest.iter().filter(|r| !self.has(r)).map(|r| r.key));
             self.rows.extend(rest);
         } else {
             let before = self.places();
             self.rows = new;
             self.order();
-            if before != self.places() {
+            self.search();
+            let after = self.places();
+            // The cursor goes with its program. On the first row it stays, which is the largest one.
+            if let Some(to) = before.get(self.at).filter(|_| self.at > 0).and_then(|k| after.iter().position(|a| a == k)) {
+                self.at = to;
+            }
+            if before != after {
                 self.moved = Some(Instant::now());
             }
             self.tree_asked = false;
@@ -205,9 +217,16 @@ impl App {
 
     /// The places in `rows` of those that are shown.
     pub fn shown(&self) -> Vec<usize> {
+        self.rows.iter().enumerate().filter(|(_, r)| !self.hidden.contains(&r.key)).map(|(i, _)| i).collect()
+    }
+
+    fn has(&self, r: &Row) -> bool {
         let f = self.find.to_lowercase();
-        let has = |r: &Row| [r.name.as_str(), &r.session, &r.piece, r.kind.word()].iter().any(|s| s.to_lowercase().contains(&f));
-        self.rows.iter().enumerate().filter(|(_, r)| f.is_empty() || has(r)).map(|(i, _)| i).collect()
+        f.is_empty() || [r.name.as_str(), &r.session, &r.piece, r.kind.word()].iter().any(|s| s.to_lowercase().contains(&f))
+    }
+
+    fn search(&mut self) {
+        self.hidden = self.rows.iter().filter(|r| !self.has(r)).map(|r| r.key).collect();
     }
 
     pub fn keep_in(&mut self) {
@@ -251,7 +270,12 @@ impl App {
     pub fn press(&mut self, p: Press) {
         if p != Press::Over {
             self.note.clear();
+            let find = self.find.clone();
             self.act(p);
+            if find != self.find {
+                self.search();
+                (self.at, self.top) = (0, 0);
+            }
         }
         self.touched = Some(Instant::now());
         self.keep_in();
@@ -379,6 +403,26 @@ mod tests {
         assert_eq!(a.chosen.len(), 1);
         a.update(some([0, 2, 1]).split_off(1));
         assert!(a.chosen.is_empty()); // it ended while it was chosen
+    }
+
+    #[test]
+    fn a_search_moves_no_row_while_the_person_chooses_and_the_cursor_goes_with_its_program() {
+        let mut a = app(some([3, 2, 1]));
+        "/yours".chars().for_each(|c| a.press(Press::Char(c)));
+        a.press(Press::Enter);
+        assert_eq!(names(&a), ["a", "b"]);
+        a.press(Press::End);
+        a.press(Press::Char(' '));
+        let mut new = some([3, 2, 1]);
+        new[0].kind = Kind::InPh; // it hasn't the word any more, and stays all the same
+        new[1].kind = Kind::Ph; // it is locked now, so it isn't chosen any more
+        a.update(new);
+        assert_eq!((names(&a), a.chosen.len(), a.at), (vec!["a", "b"], 0, 1));
+        a.press(Press::Escape);
+        a.touched = None;
+        a.at = 1;
+        a.update(some([1, 3, 2]));
+        assert_eq!((names(&a), a.at), (vec!["b", "c", "a"], 0));
     }
 
     #[test]

@@ -124,7 +124,8 @@ def check(folder, ph_source):
     def state():
         return next(p["state"] for p in panes() if p["pane"] == "End")
 
-    with adopted([ph, "daemon", sock, folder / "layout.json", folder / "log"], env, folder):
+    with adopted([ph, "daemon", sock, folder / "layout.json", folder / "log"], env, folder) as daemon:
+        print(f"the private ph is program {daemon}: end it by this number if the check is killed", flush=True)
         until("private socket", lambda: Path(sock).is_socket())
         with adopted([folder / "fixtures", "one", "two", "three", "four", "five/stay"], env, folder) as root:
             try:
@@ -241,6 +242,9 @@ def check(folder, ph_source):
 
 
 if __name__ == "__main__":
+    # Without this a closed pane would end the check and leave its ph behind, which belongs to launchd by then.
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, lambda *_: sys.exit(1))
     with tempfile.TemporaryDirectory(prefix="e", dir=ROOT / "tmp") as tmp:
         check(Path(tmp).resolve(), Path(sys.argv[1]).resolve())
     print("All six ending checks and the separate force question passed.")

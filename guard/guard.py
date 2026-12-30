@@ -170,17 +170,20 @@ def main():
         try:
             if "error" not in r:
                 r["connect"] = connect()
-                if n % 5 == 0:
-                    held = held_gb()
-                r["held"] = held
                 r["did"] = act(rules, r)
+                r["held"] = held  # the last one, if top fails
+                if n % 5 == 0:
+                    r["held"] = held = held_gb()
         except Exception as e:  # one bad minute is written down, and the next one counts
             r["error"] = type(e).__name__
-        with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
-            h.write(json.dumps(r, separators=(",", ":")) + "\n")
-        with open(DATA + "/now.json.new", "w") as h:
-            json.dump(r, h)
-        os.replace(DATA + "/now.json.new", DATA + "/now.json")
+        try:
+            with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
+                h.write(json.dumps(r, separators=(",", ":")) + "\n")
+            with open(DATA + "/now.json.new", "w") as h:
+                json.dump(r, h)
+            os.replace(DATA + "/now.json.new", DATA + "/now.json")
+        except OSError as e:  # a full disk. One that ended here would begin anew each minute and never see 2 in a row
+            print("the guard can't write its numbers:", type(e).__name__, file=sys.stderr, flush=True)
 
 
 def play(path):

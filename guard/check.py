@@ -3,7 +3,7 @@
 Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one.
 
     check.py --quick         only what needs no ph heavy"""
-import json, os, re, resource, signal, subprocess, sys, tempfile, time
+import json, os, re, resource, signal, subprocess, sys, tempfile, time, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 X = tempfile.mkdtemp(prefix="guard-", dir=os.path.join(HERE, "..", "tmp") if os.path.isdir(os.path.join(HERE, "..", "tmp")) else None)
@@ -81,6 +81,28 @@ resource.setrlimit(resource.RLIMIT_FSIZE, size)
 guard.act(guard.Rules(), minute(pressure=2))
 ok("after a full disk it can hold again", guard.ours() is True and os.listdir(HEAVY) == ["calm"], os.listdir(HEAVY))
 os.remove(calm)
+
+# The whole round, with made-up minutes: a number that fails and a disk that is full don't end it
+def round_of(n, data, held_gb):
+    before, guard.DATA, guard.connect, guard.held_gb = len(heard()), data, lambda: [0.1, 0.1], held_gb
+    sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: (minute(load=200) for _ in range(n)))
+    try:
+        guard.main()
+    except OSError as e:
+        print("     it ended:", type(e).__name__)
+    return len(heard()) - before
+
+
+def late():
+    raise subprocess.TimeoutExpired("top", 30)
+
+
+kept = guard.DATA, guard.connect, guard.held_gb
+ok("without what programs hold the rules go on", round_of(2, X + "/data-top", late) == 1)
+os.makedirs(X + f"/data-full/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl")  # a folder of that name: nothing can be written there
+ok("without a place for its numbers it goes on", round_of(2, X + "/data-full", lambda: 1.0) == 1)
+guard.DATA, guard.connect, guard.held_gb = kept
+del sys.modules["measure"]
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

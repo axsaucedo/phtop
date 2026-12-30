@@ -329,6 +329,14 @@ ok("in a quiet 60th minute it doesn't say that 1 run may go", heard()[said:] == 
 guard.act(tells, minute(t=start + 60 * 61, pressure=2))
 ok("but in the next one with a warning, and so it is", len(heard()) == said + 1 and guard.level() == "120 1", heard()[said:])
 guard.free()
+
+# A restart in a long hold doesn't stop all work for another hour
+D = X + "/data-long"
+whole(D, "o" + "w" * 62)
+was = guard.level()
+said = whole(D, "ww")
+ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == ("120 1", "120 1", []), (was, guard.level(), said))
+guard.free()
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

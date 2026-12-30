@@ -305,6 +305,8 @@ def main():
     import measure
     rules, held, s, day, saved = Rules(), None, state(), "", True
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
+    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
+        rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
     for n, r in enumerate(measure.minutes()):
         try:
             s = state() if saved else s  # with a full disk the file is old, and the trial has to end all the same

@@ -609,9 +609,11 @@ mod tests {
 
     #[test]
     fn what_is_above_an_agent_is_locked_also_when_no_ph_is_found() {
-        let (mut all, slow) = mac();
+        let (mut all, mut slow) = mac();
         all.retain(|p| p.pid != 10);
-        assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21]), [false, true]);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21, 40]), [false, true, true]);
+        slow.agents.insert(41, "glass-works".into()); // an agent that the server of another one started
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21, 40, 41]), [false, false, false, true]);
     }
 
     #[test]
@@ -737,10 +739,10 @@ mod tests {
         let r = rows(&all, &slow, &mut Memory::default(), false, &lost);
         let is = |pid| r.iter().find(|r| r.key.0 == pid).is_some_and(|r| r.lock.is_none());
         assert_eq!((is(61), is(97)), (false, true));
-        for home in [(70, Home::Unknown), (71, Home::System)] {
+        for home in [(40, Home::Unknown), (70, Home::Unknown), (71, Home::System)] {
             all.iter_mut().filter(|p| p.pid == home.0).for_each(|p| p.home = home.1);
         }
-        assert_eq!(free(&all, &slow, &mut Memory::default(), &[70, 71]), [false, false]);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[40, 70, 71]), [false; 3]);
     }
 
     #[test]

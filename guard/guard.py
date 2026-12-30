@@ -159,6 +159,16 @@ def act(rules, r):
     return did
 
 
+def blind(rules, r):
+    """A guard that sees nothing says so: after 5 minutes in a row with an error, and again after AGAIN."""
+    n = rules.over["blind"] = rules.over.get("blind", 0) + 1 if "error" in r else 0
+    if n >= 5 and r["t"] - rules.said.get("blind", 0) >= AGAIN:
+        came = tell(f"From the guard of the Mac: the guard has seen nothing for {n} minutes ({r['error']}). Until it sees again it neither holds runs nor warns.")
+        if came:
+            rules.said["blind"] = r["t"]
+        r.setdefault("did", []).append(("woke" if came else "could not wake") + " the phantom: blind")
+
+
 def main():
     os.makedirs(DATA, exist_ok=True)
     one = open(DATA + "/guard.lock", "w")
@@ -176,6 +186,7 @@ def main():
                     r["held"] = held = held_gb()
         except Exception as e:  # one bad minute is written down, and the next one counts
             r["error"] = type(e).__name__
+        blind(rules, r)
         try:
             with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
                 h.write(json.dumps(r, separators=(",", ":")) + "\n")

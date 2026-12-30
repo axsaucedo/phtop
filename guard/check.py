@@ -139,6 +139,21 @@ os.chmod(slow, 0o755)
 fast, guard.TELL = guard.TELL, [slow]
 ok("a phantom that takes its time has heard it", guard.tell("a word"))
 guard.TELL = fast
+
+# A guard that sees nothing says so
+def blind_round(kinds):
+    before, now, was = len(heard()), time.time(), (guard.DATA, guard.connect, guard.held_gb)
+    guard.DATA, guard.connect, guard.held_gb = X + "/data-blind", lambda: [0.1, 0.1], lambda: 1.0
+    sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: ({"t": now + 60 * i, "error": "IndexError"} if k == "x" else minute(t=now + 60 * i) for i, k in enumerate(kinds)))
+    guard.main()
+    sys.modules["measure"] = measure
+    guard.DATA, guard.connect, guard.held_gb = was
+    return heard()[before:]
+
+
+said = [blind_round("xxxx.xxxx"), blind_round("x" * 5), blind_round("x" * 19), blind_round("x" * 20)]
+ok("4 blind minutes are no news, the 5th is, and it is said again after 15", [len(s) for s in said] == [0, 1, 1, 2], said)
+ok("it names the error", said[1] and "has seen nothing for 5 minutes" in said[1][0] and "IndexError" in said[1][0], said[1])
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

@@ -458,6 +458,10 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
     let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
     let told = slow.ph_at.is_some_and(|t| t.elapsed() < FRESH && mac::now().saturating_sub(t.elapsed().as_secs()) > since);
+    // ph answers and isn't in the list, or wasn't asked yet: then what looks like an app could run in it.
+    if daemon.is_none() && (told || slow.at.is_none()) {
+        found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
+    }
     for (p, w) in all.iter().zip(&mut found) {
         w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), above: above.contains(&p.pid), told, home: p.home });
     }
@@ -785,6 +789,19 @@ mod tests {
         assert_eq!(free(&all, &slow, &mut Memory::default(), &[7, 97, 70]), [false, false, true]);
         all.drain(0..3);
         assert_eq!(free(&all, &slow, &mut Memory::default(), &[97, 70]), [true, true]);
+    }
+
+    #[test]
+    fn an_app_is_locked_while_ph_answers_and_is_not_found() {
+        let (mut all, mut slow) = mac();
+        all[1].name = "renamed".into();
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[92, 70, 21]), [false, false, true]);
+        slow.ph_at = None; // it wasn't asked yet
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[92, 70]), [false, false]);
+        all.retain(|p| p.pid != 10);
+        slow.agents.clear();
+        slow.at = Some(Instant::now()); // it was, and there is none
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[70]), [true]);
     }
 
     #[test]

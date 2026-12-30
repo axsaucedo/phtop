@@ -470,7 +470,13 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     }
     // An agent in a pane that has no session here: Codex, or one whose file phtop couldn't read. All in that pane can be its.
     let strange: HashSet<Key> = all.iter().zip(&found).filter(|(p, w)| w.kind == Kind::InPh && named_agent(p)).map(|(_, w)| w.root).collect();
-    found.iter_mut().filter(|w| strange.contains(&w.root)).for_each(|w| w.owner = Owner::Unsure);
+    for (p, w) in all.iter().zip(&mut found).filter(|(_, w)| strange.contains(&w.root)) {
+        let mut agents = line(&at, p).skip(1).filter(|q| named_agent(q));
+        let below_codex = !named_agent(p) && agents.next().is_some_and(|q| q.name.starts_with("codex")) && agents.all(|q| q.name.starts_with("codex"));
+        if !below_codex || w.owner != Owner::Pane {
+            w.owner = Owner::Unsure;
+        }
+    }
     // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
     let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
     let confirmed = daemon.is_none_or(|d| slow.agents.is_empty() || above.contains(&d));
@@ -630,6 +636,15 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn only_the_work_below_an_unassigned_codex_is_free() {
+        let (mut all, mut slow) = mac();
+        all.extend([p(110, 93, 110, "worker"), p(111, 92, 111, "reader")]);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[93, 110, 111]), [false, true, false]);
+        slow.panes.insert("missing".into(), Pane { phantom: true, ..Default::default() });
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[110]), [false]);
     }
 
     #[test]

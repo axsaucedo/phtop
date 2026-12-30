@@ -14,7 +14,7 @@ install: build ## the screen to ~/.local/bin, where the plugin and every termina
 	@mkdir -p "$(HOME)/.local/bin" && install -m 755 target/release/phtop "$(HOME)/.local/bin/phtop"
 
 test-screen: build ## the rules of the screen, and the real one over programs that the check starts itself. About a minute
-	@mkdir -p tmp; cargo test --release --quiet && $(PY) phtop/screen-check.py
+	@mkdir -p tmp; cargo build --release --quiet --example stand-in && cargo test --release --quiet && $(PY) phtop/screen-check.py
 
 test-key: build ## the key of the plugin opens the screen, in a ph of its own
 	@sh phtop/plugin-check.sh "$(PH_SRC)" screen.wf

@@ -199,7 +199,7 @@ impl Slow {
             };
             let (pid, age, cpu, rss) = (word(), word(), word(), word());
             let Ok(pid) = pid.parse() else { continue };
-            let name = mac::named(pid, rest.trim());
+            let name = mac::named(rest.trim());
             said.insert(pid, Said { age: seconds(age) as u64, cpu: seconds(cpu), mem: rss.parse::<u64>().unwrap_or(0) * 1024, name });
         }
         if !said.is_empty() {

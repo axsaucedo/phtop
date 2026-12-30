@@ -49,7 +49,7 @@ pub struct Said {
     pub age: u64,
     pub cpu: f64,
     pub mem: u64,
-    pub name: String,
+    pub name: Option<String>,
 }
 
 #[derive(Default)]
@@ -170,9 +170,9 @@ impl Looks {
                 p.age = clock.saturating_sub(b.pbi_start_tvsec);
                 p.cpu = (u.ri_user_time + u.ri_system_time + u.ri_child_user_time + u.ri_child_system_time) as f64 * tick;
                 p.mem = u.ri_phys_footprint;
-                let known = word.filter(|w| said_at.is_some_and(|at| (w.age + at.elapsed().as_secs()).abs_diff(p.age) <= 2));
-                let own = || [text(&b.pbi_name), text(&b.pbi_comm)].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
-                p.name = known.map_or_else(own, |w| w.name.clone());
+                // Claude Code's program is called claude.exe, on a Mac too.
+                let name = [text(&b.pbi_name), text(&b.pbi_comm)].into_iter().find(|n| !n.is_empty()).unwrap_or_else(|| "unknown".into());
+                p.name = name.trim_end_matches(".exe").into();
                 let disk = u.ri_diskio_bytesread + u.ri_diskio_byteswritten;
                 if let Some(old) = self.before.get(&p.key()).filter(|_| passed > 0.0) {
                     p.cores = (p.cpu - old.cpu) / passed;
@@ -183,7 +183,7 @@ impl Looks {
                 before.insert(p.key(), Before { cpu: p.cpu, disk, ppid: p.ppid });
             } else if let Some(b) = info::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO) {
                 (p.ppid, p.pgid) = (b.pbsi_ppid as i32, b.pbsi_pgid as i32);
-                p.name = word.map_or_else(|| text(&b.pbsi_comm), |w| w.name.clone());
+                p.name = word.and_then(|w| w.name.clone()).unwrap_or_else(|| text(&b.pbsi_comm));
                 if let Some(w) = word {
                     (p.age, p.mem) = (w.age + said_at.map_or(0, |a| a.elapsed().as_secs()), w.mem);
                     p.cores = self.others.get(&pid).map_or(0.0, |o| o.1);
@@ -222,19 +222,12 @@ impl Looks {
     }
 }
 
-/// The name of at most 32 letters. What ps says is the program's own word, and can be a command line or an option with a password: then macOS is asked.
-pub fn named(pid: i32, said: &str) -> String {
-    if !said.contains(|c: char| c.is_whitespace() || c == '=') {
-        return said.rsplit('/').next().unwrap_or_default().trim_start_matches('-').chars().take(32).collect();
-    }
-    let mut b = [0 as libc::c_char; 64];
-    // SAFETY: the buffer is as long as is said, and its last byte stays 0.
-    let name = unsafe {
-        libc::proc_name(pid, b.as_mut_ptr().cast(), 63);
-        CStr::from_ptr(b.as_ptr()).to_string_lossy().into_owned()
-    };
-    let name = if name.is_empty() { info::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO).map_or(name, |b| text(&b.pbsi_comm)) } else { name };
-    if name.is_empty() { "unknown".into() } else { name.chars().take(32).collect() }
+/// What ps says is the program's own word, and can be a command line or an option with a password. So it counts only for programs of
+/// others, of which macOS gives 15 letters, and only if it is 1 plain word.
+pub fn named(said: &str) -> Option<String> {
+    let plain = !said.contains(|c: char| c.is_whitespace() || c.is_control() || c == '=');
+    let name: String = said.rsplit('/').next().unwrap_or_default().chars().take(32).collect();
+    (plain && !name.is_empty()).then_some(name)
 }
 
 #[derive(Default, Clone)]
@@ -287,10 +280,9 @@ mod tests {
 
     #[test]
     fn a_title_that_could_be_a_command_line_is_not_shown() {
-        assert_eq!(named(-1, "/usr/bin/some-tool"), "some-tool");
-        assert_eq!(named(-1, "-zsh"), "zsh");
-        for said in ["tool --key abc", "--key=abc", "tool\tabc"] {
-            assert_eq!(named(-1, said), "unknown");
+        assert_eq!(named("/usr/bin/some-tool").as_deref(), Some("some-tool"));
+        for said in ["tool --key abc", "--key=abc", "tool\tabc", ""] {
+            assert_eq!(named(said), None);
         }
     }
 }

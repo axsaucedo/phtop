@@ -4,7 +4,7 @@ their place while 2 of 5 are chosen, and does no key end a program? It signals o
 
     screen-check.py            the check
     screen-check.py --cost     only the cost, on the whole Mac for 40 seconds. Shows no row"""
-import fcntl, json, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
+import fcntl, json, os, pty, re, select, shutil, struct, subprocess, sys, tempfile, termios, time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PHTOP = HERE + "/target/release/phtop"
@@ -76,16 +76,15 @@ def alive(pids):
     return [subprocess.run(["ps", "-o", "stat=", "-p", str(p)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z") for p in pids]
 
 
-def start(name, script):
-    return subprocess.Popen([name, "-c", script], executable="/bin/bash", start_new_session=True, stdin=subprocess.DEVNULL)
-
-
 def check(d):
-    quiet = "exec -a {} sleep 120 & "
-    mine = {"lantern-shop": start("agent", "(exec -a test-shop /bin/bash -c 'while [ $SECONDS -lt 120 ]; do :; done') & wait"),
-            "harbour-map": start("agent", "(exec -a ph /bin/bash -c '(exec -a builder sleep 120) & wait') & wait"),
-            "glass-works": start("agent", "".join(f"({quiet.format(n)[:-3]}) & " for n in ("one", "two", "three", "four", "five")) + "wait")}
-    ph = start("ph", "sleep 120 & wait")
+    # The names are those that macOS gives, so each program is a copy of the stand-in under its name.
+    os.makedirs(d + "/bin")
+    for name in ("agent", "ph", "test-shop", "builder", "one", "two", "three", "four", "five"):
+        shutil.copy(HERE + "/target/release/examples/stand-in", d + "/bin/" + name)
+    start = lambda name, *below: subprocess.Popen([d + "/bin/" + name, *below], start_new_session=True, stdin=subprocess.DEVNULL)
+    mine = {"lantern-shop": start("agent", "test-shop/busy"), "harbour-map": start("agent", "ph/builder"),
+            "glass-works": start("agent", "one", "two", "three", "four", "five")}
+    ph = start("ph")
     try:
         os.makedirs(d + "/home/.claude/sessions")
         os.makedirs(d + "/ph/plugins-data/phtop")

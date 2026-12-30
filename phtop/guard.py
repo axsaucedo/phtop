@@ -169,7 +169,7 @@ def words(why, r, since=None):
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. From now on 1 at a time may go, as long as macOS warns.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first hour 1 at a time may go, but no whole suite, as long as macOS warns.",
              "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (

@@ -337,6 +337,13 @@ was = guard.level()
 said = whole(D, "ww")
 ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == ("120 1", "120 1", []), (was, guard.level(), said))
 guard.free()
+
+# Under "120 1" ph heavy gives a whole suite no place, since it wants 2: the phantom has to know
+said = len(heard())
+start, tells = time.time(), guard.Rules()
+[guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(61)]
+ok("it says that a whole suite still waits in a long hold", len(heard()) == said + 1 and "no whole suite" in heard()[-1], heard()[said:])
+guard.free()
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

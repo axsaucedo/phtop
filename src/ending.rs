@@ -118,6 +118,16 @@ fn deliver(
     pid > 1 && pid != std::process::id() as i32 && start != 0 && fresh().is_some_and(|f| f.is(t)) && !ends() && began(pid) == Some(start) && send(pid, signal)
 }
 
+/// Whether an agent below it had its signal in this same answer. Then it can be gone by now, and that is no other program than the named one.
+fn lost_its_agent(t: &Target, rows: &[Row], sent: &[(Target, bool)]) -> bool {
+    let below = |agent: &Target| {
+        let first = rows.iter().find(|r| r.key == agent.key);
+        let mut up = std::iter::successors(first, |r| rows.iter().find(|q| !q.ended && q.key.0 == r.ppid)).take(50).skip(1);
+        up.any(|r| r.key == t.key)
+    };
+    sent.iter().any(|(a, sent)| *sent && !a.agent.is_empty() && below(a))
+}
+
 type Batch = (Instant, Vec<(Target, bool)>);
 
 #[derive(Default)]
@@ -205,6 +215,7 @@ impl Ending {
         let mut result = Vec::new();
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
         for t in targets {
+            let lost = lost_its_agent(&t, &app.rows, &result);
             let fresh = || {
                 let mut slow = slow.clone();
                 let asked = Instant::now();
@@ -213,7 +224,8 @@ impl Ending {
                     return None;
                 }
                 slow.sessions(&all, asked);
-                again(t.key, &mac::Looks::default().look(&slow.said, slow.at), &slow, memory, app.tree, &mac::folder)
+                let now = again(t.key, &mac::Looks::default().look(&slow.said, slow.at), &slow, memory, app.tree, &mac::folder)?;
+                Some(Target { inside: now.inside || lost, ..now })
             };
             let sent = deliver(
                 &t,
@@ -305,6 +317,21 @@ mod tests {
     fn another_number_of_programs_in_the_row_is_still_the_same_program() {
         let t = target();
         assert!(deliver(&t, libc::SIGTERM, || Some(Target { more: 5, ..t.clone() }), || false, |_| Some(t.key.1), |_, _| true));
+    }
+
+    #[test]
+    fn only_an_agent_below_it_that_had_its_signal_may_be_gone() {
+        let p = |pid, ppid, name: &str| mac::Proc { pid, ppid, start: pid as u64, mine: true, name: name.into(), ..Default::default() };
+        let all = [p(12, 1, "fixture"), p(13, 12, "sh"), p(14, 13, "codex"), p(15, 13, "helper"), p(16, 1, "codex")];
+        let rows = who::rows(&all, &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new());
+        let t = |pid: i32, agent| Target { key: (pid, pid as u64), agent, ..target() };
+        let lost = |of, agent, sent| lost_its_agent(&t(of, ""), &rows, &[(agent, sent)]);
+        let agent = |pid| t(pid, "an agent at work");
+        assert!(lost(12, agent(14), true) && lost(13, agent(14), true));
+        // It was skipped, it is no agent, it runs somewhere else, or it is the program itself.
+        assert!(!lost(12, agent(14), false) && !lost(12, t(15, ""), true));
+        assert!(!lost(12, agent(16), true) && !lost(14, agent(14), true));
+        assert!(!lost_its_agent(&t(12, ""), &rows, &[]));
     }
 
     #[test]

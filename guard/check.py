@@ -186,6 +186,28 @@ def then(first, second):
 
 ok("a calm with over 5 minutes left isn't written anew", then(600, 1200) == (True, False))
 ok("one with less is", then(240, 600) == (True, True))
+# A long hold is said each hour, and goes on
+def hours(n, before=""):
+    """The minutes in which the phantom hears of it, and its words."""
+    if before:
+        with open(calm, "w") as h:
+            h.write(before)
+    said, start, tells = len(heard()), time.time(), guard.Rules()
+    at = [i for i in range(n) if "woke the phantom: hold" in guard.act(tells, minute(t=start + 60 * i, pressure=2))]
+    os.remove(calm)
+    return at, heard()[said:]
+
+
+at, said = hours(125)
+ok("a hold is said after 60 minutes and after 120", at == [60, 120] and len(said) == 2 and "for 60 minutes" in said[0] and "for 120 minutes" in said[1], (at, said))
+ok("a calm of somebody else is no hold of the guard", hours(70, "50 1 40 for a person\n") == ([], []))
+said, start, tells = len(heard()), time.time(), guard.Rules()
+[guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(60)]
+with open(calm, "w") as h:
+    h.write("50 1 40 for a person\n")
+guard.act(tells, minute(t=start + 3600, pressure=2))
+os.remove(calm)
+ok("nor is one that came in the 60th minute", len(heard()) == said, heard()[said:])
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

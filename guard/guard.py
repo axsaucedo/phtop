@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory, and wakes the phantom
-when the load is out of hand or connections hang. It ends no program and closes no session.
+when the load is out of hand, connections hang or a hold lasts an hour. It ends no program and closes no session.
 
     guard.py                 goes on without an end
     guard.py --play FILE     the rules on recorded minutes: what they would have done. Holds nothing, wakes nobody
@@ -15,7 +15,7 @@ DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/mac-top"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
-NEAR = 300  # with fewer seconds left a hold is written anew
+NEAR, LONG = 300, 3600  # with fewer seconds left a hold is written anew; after so many it is told to the phantom
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
 MARK = "the guard, macOS is short of memory"
 
@@ -25,6 +25,7 @@ class Rules:
 
     def __init__(self):
         self.held, self.quiet, self.over, self.said = False, 0, {}, {}
+        self.since = None  # when the hold began
 
     def step(self, r):
         acts, t = [], r["t"]
@@ -34,8 +35,13 @@ class Rules:
         elif self.held:
             self.quiet += 1
             if self.quiet >= 3:
-                self.held = False
+                self.held, self.since = False, None
                 acts.append(("free",))
+        if self.held:
+            if self.since is None:
+                self.since = t
+            if t - max(self.since, self.said.get("hold", 0)) >= LONG:
+                acts.append(("wake", "hold"))
         slow = [s for s in r.get("connect") or [] if s is not None]
         for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
             self.over[why] = self.over.get(why, 0) + 1 if is_so else 0
@@ -136,12 +142,13 @@ def free():
         os.remove(CALM)
 
 
-def words(why, r):
+def words(why, r, since=None):
     rows = {k.split(":", 1)[1]: v for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, and goes on.",
+             "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
         "From the guard of the Mac:", first,
@@ -173,15 +180,17 @@ def act(rules, r):
                 did.append("hold" if hold(a[1]) else "somebody else's calm stays")
             except OSError as e:  # the phantom still has to hear of the rest
                 did.append("could not hold: " + type(e).__name__)
+            if did[-1] != "hold":
+                rules.since = None  # its hour begins when it really holds
         elif a[0] == "free":
             try:
                 free()
                 did.append("free")
             except OSError as e:  # it ends by its own time
                 did.append("could not free: " + type(e).__name__)
-        else:
+        elif a[1] != "hold" or rules.since:  # a person's calm can have come in this very minute
             r["resting"] = resting()
-            if tell(words(a[1], r)):  # one that did not arrive is said again in a minute
+            if tell(words(a[1], r, rules.since)):  # one that did not arrive is said again in a minute
                 rules.said[a[1]] = r["t"]
                 did.append("woke the phantom: " + a[1])
             else:

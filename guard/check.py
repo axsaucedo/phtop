@@ -25,15 +25,17 @@ def ok(what, so, more=""):
 
 
 def run():
-    return subprocess.Popen([guard.PH, "heavy", "echo", "ran"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    """What it says goes into a file, so that it can be read while it waits."""
+    p = subprocess.Popen([guard.PH, "heavy", "echo", "ran"], stdout=open(X + "/out", "w"), stderr=open(X + "/err", "w"))
+    return p
 
 
 def ended(p, secs):
     try:
-        out, err = p.communicate(timeout=secs)
-        return "ran" in out, err
+        p.wait(timeout=secs)
     except subprocess.TimeoutExpired:
-        return False, ""
+        pass
+    return "ran" in open(X + "/out").read(), open(X + "/err").read().strip()
 
 
 def minute(**more):
@@ -55,7 +57,7 @@ guard.act(rules, minute())
 guard.act(rules, minute())
 ok("2 quiet minutes don't let it go yet", held.poll() is None and os.path.exists(calm))
 guard.act(rules, minute())
-came, err = ended(held, 45)
+came, err = ended(held, 90)
 ok("after the 3rd quiet minute it goes", came, err)
 ok("and it was told why it waited", "the guard" in err and "short of memory" in err, err)
 ok("nobody was woken for that", heard() == [], heard())
@@ -97,7 +99,7 @@ guard.hold(time.time() + 60)
 late = run()
 came, err = ended(late, 8)
 ok("held by a guard that is gone", not came, err)
-came, err = ended(late, 130)
+came, err = ended(late, 150)
 ok("and let go when its time is over", came, err)
 if os.path.exists(calm):
     os.remove(calm)

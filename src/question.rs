@@ -16,9 +16,10 @@ fn output(s: &str) -> Result<()> {
     out.write_all(s.as_bytes()).and_then(|()| out.flush()).map_err(|_| "The terminal stopped answering.")
 }
 
-/// While a question is open the terminal says nothing of the mouse: a move over the pane would close it. As ON and OFF in main.rs.
-const NO_MOUSE: &str = "\x1b[?1006l\x1b[?1003l";
-const MOUSE: &str = "\x1b[?1003h\x1b[?1006h";
+/// While a question is open the terminal says nothing of the mouse: a move over the pane would close it.
+/// 1007 makes arrows of the wheel where a program doesn't hear the mouse, and is on by default.
+const NO_MOUSE: &str = "\x1b[?1006l\x1b[?1003l\x1b[?1007l";
+const MOUSE: &str = "\x1b[?1003h\x1b[?1006h\x1b[?1007h";
 
 pub struct Report(fn(&str) -> Result<()>);
 impl Drop for Report {
@@ -281,7 +282,7 @@ mod tests {
         static CLEARS: AtomicUsize = AtomicUsize::new(0);
         let guard = || {
             Report(|s| {
-                assert_eq!(s, "\x1b]7501;state=clear\x1b\\\x1b[?1003h\x1b[?1006h");
+                assert_eq!(s, "\x1b]7501;state=clear\x1b\\\x1b[?1003h\x1b[?1006h\x1b[?1007h");
                 CLEARS.fetch_add(1, Relaxed);
                 Ok(())
             })
@@ -330,7 +331,7 @@ mod tests {
         fn say(s: &str) -> Result<()> {
             let clear = s.contains("state=clear");
             assert!(
-                s.ends_with(if clear { "\x1b[?1003h\x1b[?1006h" } else { "\x1b[?1006l\x1b[?1003l" }),
+                s.ends_with(if clear { "\x1b[?1003h\x1b[?1006h\x1b[?1007h" } else { "\x1b[?1006l\x1b[?1003l\x1b[?1007l" }),
                 "the mouse is off exactly as long as the report stands"
             );
             did(if clear { "clear" } else { "blocked" });

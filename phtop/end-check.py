@@ -190,8 +190,8 @@ def check(folder, ph_source):
                     cli("focus", "End")
                     keys("x")
                     code = prompt(wanted)
-                    # The mouse is the host user's too, and a move of it is no answer.
-                    keys("\x1b[<35;60;20M\x1b[<35;61;21M")
+                    # The mouse is the host user's too, and neither a move nor its wheel is an answer.
+                    keys("\x1b[<35;60;20M\x1b[<35;61;21M\x1b[<64;61;21M")
                     time.sleep(0.5)
                     assert prompt(wanted) == code
 

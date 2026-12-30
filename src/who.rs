@@ -471,7 +471,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     found.iter_mut().filter(|w| strange.contains(&w.root)).for_each(|w| w.owner = Owner::Unsure);
     // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
     let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
-    let told = slow.ph_at.is_some_and(|t| t.elapsed() < FRESH && mac::now().saturating_sub(t.elapsed().as_secs()) > since);
+    let confirmed = daemon.is_none_or(|d| slow.agents.is_empty() || above.contains(&d));
+    let told = confirmed && slow.ph_at.is_some_and(|t| t.elapsed() < FRESH && mac::now().saturating_sub(t.elapsed().as_secs()) > since);
     // ph answers and isn't in the list, or wasn't asked yet: then what looks like an app could run in it.
     if daemon.is_none() && (told || slow.at.is_none()) {
         found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
@@ -621,6 +622,15 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn a_remembered_daemon_needs_a_surviving_agent_from_its_answer() {
+        let (mut all, slow) = mac();
+        let m = &mut Memory::default();
+        assert_eq!(free(&all, &slow, m, &[97]), [true]);
+        all.retain(|p| p.pid != 21);
+        assert_eq!(free(&all, &slow, m, &[97]), [false]);
     }
 
     #[test]

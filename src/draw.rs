@@ -329,8 +329,8 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
 pub fn frame(app: &App, full: bool) -> Vec<String> {
     let (w, h) = app.size;
     let mut p = Page::new(w, h);
-    if w < 50 || h < 8 {
-        p.put(0, 0, "phtop needs 50 columns, 8 rows", None, false);
+    if w < 60 || h < 8 {
+        p.put(0, 0, "phtop needs 60 columns, 8 rows", None, false);
         return p.out(full);
     }
     let (head, room, shown) = (head(h), room(h), app.shown());
@@ -430,15 +430,15 @@ mod tests {
             ended: false,
         };
         app.update((1..60).map(r).collect());
-        for (w, h) in [(20, 3), (50, 8), (60, 15), (83, 19), (84, 20), (103, 24), (104, 24), (140, 40), (300, 90)] {
+        for (w, h) in [(20, 3), (59, 8), (60, 8), (60, 15), (83, 19), (84, 20), (103, 24), (104, 24), (140, 40), (300, 90)] {
             app.size = (w, h);
             for open in [None, Some((1, 1))] {
                 app.open = open;
                 assert_eq!(frame(&app, true).len(), h);
             }
-            let c = columns(w.max(50));
+            let c = columns(w.max(60));
             assert!(c.iter().all(|c| c.2 >= 6), "{w} {c:?}");
-            assert!(c.last().is_some_and(|c| c.1 + c.2 < w.max(50)), "{w} {c:?}");
+            assert!(c.last().is_some_and(|c| c.1 + c.2 < w.max(60)), "{w} {c:?}");
         }
     }
 }

@@ -8,7 +8,6 @@ use std::time::Instant;
 
 #[derive(Clone, Default, Debug)]
 pub struct Pane {
-    pub name: String,
     pub about: String,
     pub state: String,
 }
@@ -153,10 +152,10 @@ fn agents(by_session: &HashMap<String, String>) -> HashMap<i32, String> {
     let mut found = HashMap::new();
     for f in std::fs::read_dir(home().join(".claude/sessions")).into_iter().flatten().flatten() {
         let Some(j) = read(&f.path()) else { continue };
-        if let (Some(pane), Some(pid)) = (by_session.get(j.get("sessionId").str()), j.get("pid").num()) {
-            if wrote(pid as i32, &f) {
-                found.insert(pid as i32, pane.clone());
-            }
+        if let (Some(pane), Some(pid)) = (by_session.get(j.get("sessionId").str()), j.get("pid").num())
+            && wrote(pid as i32, &f)
+        {
+            found.insert(pid as i32, pane.clone());
         }
     }
     let copilot = home().join(".copilot/session-state");
@@ -208,7 +207,7 @@ impl Slow {
         let ph = std::env::var("PH_BIN").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "ph".into());
         let Some(all) = out(&ph, &["ls", "--json"]).and_then(|s| Json::read(&s)) else { return };
         let word = |p: &Json, k: &str| p.get(k).str().to_string();
-        self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { name: word(p, "pane"), about: word(p, "about"), state: word(p, "state") })).collect();
+        self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { about: word(p, "about"), state: word(p, "state") })).collect();
         let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
         self.agents = agents(&by_session);
         self.ph_at = Some(Instant::now());
@@ -422,7 +421,7 @@ mod tests {
         all[14].home = Home::System;
         let mut slow = Slow::default();
         slow.agents.insert(21, "lantern-shop".into());
-        slow.panes.insert("lantern-shop".into(), Pane { name: "lantern-shop".into(), about: "y12".into(), state: "working".into() });
+        slow.panes.insert("lantern-shop".into(), Pane { about: "y12".into(), state: "working".into() });
         (all, slow)
     }
 

@@ -142,7 +142,8 @@ impl App {
             }
             let mut rest: Vec<Row> = by.into_values().collect();
             rest.sort_by(|a, b| self.compare(a, b));
-            self.hidden.extend(rest.iter().filter(|r| !self.has(r)).map(|r| r.key));
+            let out: Vec<Key> = rest.iter().filter(|r| !self.has(r)).map(|r| r.key).collect();
+            self.hidden.extend(out);
             self.rows.extend(rest);
         } else {
             let before = self.places();
@@ -288,7 +289,10 @@ impl App {
         if self.finding {
             match p {
                 Press::Char(c) => return self.find.push(c),
-                Press::Back => return drop(self.find.pop()),
+                Press::Back => {
+                    self.find.pop();
+                    return;
+                }
                 Press::Enter => return self.finding = false,
                 Press::Escape => {
                     self.finding = false;

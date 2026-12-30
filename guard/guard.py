@@ -138,8 +138,11 @@ def hold(until):
 
 
 def free():
+    """Whether there was one of its own to remove."""
     if ours():
         os.remove(CALM)
+        return True
+    return False
 
 
 def words(why, r, since=None):
@@ -184,8 +187,7 @@ def act(rules, r):
                 rules.since = None  # its hour begins when it really holds
         elif a[0] == "free":
             try:
-                free()
-                did.append("free")
+                did.append("free" if free() else "no calm of its own to free")
             except OSError as e:  # it ends by its own time
                 did.append("could not free: " + type(e).__name__)
         elif a[1] != "hold" or rules.since:  # a person's calm can have come in this very minute

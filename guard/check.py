@@ -208,6 +208,20 @@ with open(calm, "w") as h:
 guard.act(tells, minute(t=start + 3600, pressure=2))
 os.remove(calm)
 ok("nor is one that came in the 60th minute", len(heard()) == said, heard()[said:])
+# The log says "free" only of its own file
+def freed(before):
+    tells = guard.Rules()
+    guard.act(tells, minute(pressure=2))
+    if before:
+        with open(calm, "w") as h:
+            h.write(before)
+    did = [d for _ in range(3) for d in guard.act(tells, minute())]
+    if os.path.exists(calm):
+        os.remove(calm)
+    return did
+
+
+ok("the log says free of its own calm, and not of a person's", freed("") == ["free"] and "free" not in freed("50 1 40 for a person\n"))
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

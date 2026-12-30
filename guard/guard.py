@@ -1,0 +1,190 @@
+#!/usr/bin/python3
+"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory, and wakes the phantom
+when the load is out of hand or connections hang. It ends no program and closes no session.
+
+    guard.py                 goes on without an end
+    guard.py --play FILE     the rules on recorded minutes: what they would have done. Holds nothing, wakes nobody
+
+GUARD_DATA is the folder of its numbers, HEAVY_DIR that of ph heavy, GUARD_TELL the program that gets the words to the phantom. The
+checks set them. PH_BIN and PH_DIR come from ph, which starts the guard as the feed of a plugin."""
+import fcntl, json, os, socket, subprocess, sys, threading, time
+
+PH = os.environ.get("PH_BIN") or "ph"
+DIR = os.environ.get("PH_DIR") or os.path.expanduser("~/.ph")
+DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/mac-top"
+CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
+TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
+LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
+ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
+MARK = "the guard, macOS is short of memory"
+
+
+class Rules:
+    """Minutes in, acts out: ("hold", until), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
+
+    def __init__(self):
+        self.held, self.quiet, self.over, self.said = False, 0, {}, {}
+
+    def step(self, r):
+        acts, t = [], r["t"]
+        if r.get("pressure", 1) >= 2:  # 2 is macOS's warning, 4 is critical
+            self.held, self.quiet = True, 0
+            acts.append(("hold", t + HOLD))
+        elif self.held:
+            self.quiet += 1
+            if self.quiet >= 3:
+                self.held = False
+                acts.append(("free",))
+        slow = [s for s in r.get("connect") or [] if s is not None]
+        for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
+            self.over[why] = self.over.get(why, 0) + 1 if is_so else 0
+            if self.over[why] >= 2 and t - self.said.get(why, 0) >= AGAIN:
+                acts.append(("wake", why))
+        return acts
+
+
+def connect():
+    """Seconds to each address. None if it failed at once, as without a network: that is no hanging."""
+    took = [5.0] * len(ASKED)
+
+    def one(i):
+        t = time.time()
+        try:
+            socket.create_connection((ASKED[i], 443), 5).close()
+            took[i] = round(time.time() - t, 2)
+        except socket.timeout:
+            pass
+        except OSError:
+            took[i] = None if time.time() - t < SLOW else 5.0
+    all = [threading.Thread(target=one, args=(i,), daemon=True) for i in range(len(ASKED))]
+    [x.start() for x in all]
+    end = time.time() + 6
+    [x.join(max(0, end - time.time())) for x in all]
+    return list(took)
+
+
+def held_gb():
+    """What all programs hold, by top: it also sees the swapped part of macOS's own. Dear, so not each minute."""
+    size = {"K": 1 / 1048576, "M": 1 / 1024, "G": 1, "B": 0}
+    words = subprocess.run(["/usr/bin/top", "-l", "1", "-n", "9999", "-stats", "mem"], capture_output=True, text=True, timeout=30).stdout.split("\nMEM")[-1].split()
+    return round(sum(float(w.rstrip("+-")[:-1]) * size[w.rstrip("+-")[-1]] for w in words if w[:1].isdigit() and w.rstrip("+-")[-1:] in size), 1)
+
+
+def ours():
+    try:
+        with open(CALM) as h:
+            return MARK in h.read()
+    except FileNotFoundError:
+        return None
+
+
+def hold(until):
+    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is."""
+    text = f"0 1 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n"
+    is_ours = ours()
+    if is_ours is None:
+        try:
+            with open(CALM, "x") as h:
+                h.write(text)
+            return True
+        except FileExistsError:
+            return False
+    if is_ours:
+        with open(CALM + ".guard", "w") as h:
+            h.write(text)
+        os.replace(CALM + ".guard", CALM)
+    return is_ours
+
+
+def free():
+    if ours():
+        os.remove(CALM)
+
+
+def words(why, r):
+    rows = {k.split(":", 1)[1]: v for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
+    busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
+    runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
+    rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
+    first = {"load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
+             "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
+    return " ".join(x for x in (
+        "From the guard of the Mac:", first,
+        "macOS warns of memory, so new runs of ph heavy wait." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory, and the guard holds no run.",
+        f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
+
+
+def tell(text):
+    try:
+        return subprocess.run([*TELL, text], capture_output=True, timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def resting():
+    try:
+        return [p["pane"] for p in json.loads(subprocess.run([PH, "ls", "--json"], capture_output=True, text=True, timeout=20).stdout) if p.get("state") in ("done", "idle") and p.get("session")]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+
+
+def act(rules, r):
+    """Does what the rules say, and writes down what was really done."""
+    did = []
+    for a in rules.step(r):
+        if a[0] == "hold":
+            did.append("hold" if hold(a[1]) else "somebody else's calm stays")
+        elif a[0] == "free":
+            free()
+            did.append("free")
+        else:
+            r["resting"] = resting()
+            if tell(words(a[1], r)):  # one that did not arrive is said again in a minute
+                rules.said[a[1]] = r["t"]
+                did.append("woke the phantom: " + a[1])
+            else:
+                did.append("could not wake the phantom: " + a[1])
+    return did
+
+
+def main():
+    os.makedirs(DATA, exist_ok=True)
+    one = open(DATA + "/guard.lock", "w")
+    fcntl.flock(one, fcntl.LOCK_EX)  # one guard at a time: a second one waits here until the first is gone
+    import measure
+    rules, held = Rules(), None
+    rules.held = bool(ours())  # one that died while it held goes on, and lets go
+    for n, r in enumerate(measure.minutes()):
+        try:
+            if "error" not in r:
+                r["connect"] = connect()
+                if n % 5 == 0:
+                    held = held_gb()
+                r["held"] = held
+                r["did"] = act(rules, r)
+        except Exception as e:  # one bad minute is written down, and the next one counts
+            r["error"] = type(e).__name__
+        with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
+            h.write(json.dumps(r, separators=(",", ":")) + "\n")
+        with open(DATA + "/now.json.new", "w") as h:
+            json.dump(r, h)
+        os.replace(DATA + "/now.json.new", DATA + "/now.json")
+
+
+def play(path):
+    rules, holds, wakes, minutes = Rules(), 0, [], 0
+    for line in open(path):
+        r = json.loads(line)
+        if "load" not in r:
+            continue
+        minutes += 1
+        for a in rules.step(r):
+            if a[0] == "wake":
+                rules.said[a[1]] = r["t"]
+                wakes.append(f"{time.strftime('%H:%M', time.gmtime(r['t']))} {a[1]}")
+        holds += rules.held
+    print(json.dumps({"minutes": minutes, "held": holds, "woke": wakes}))
+
+
+if __name__ == "__main__":
+    play(sys.argv[2]) if sys.argv[1:2] == ["--play"] else main()

@@ -1,0 +1,117 @@
+#!/usr/bin/python3
+"""Checks the guard with the real `ph heavy`, in a folder of its own and with a stand-in phantom. Takes about 4 minutes and no core.
+Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one."""
+import json, os, re, signal, subprocess, sys, tempfile, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+X = tempfile.mkdtemp(prefix="guard-", dir=os.path.join(HERE, "..", "tmp") if os.path.isdir(os.path.join(HERE, "..", "tmp")) else None)
+HEAVY, HEARD, STANDIN = X + "/heavy", X + "/heard", X + "/stand-in"
+os.makedirs(HEAVY)
+open(HEARD, "w").close()
+with open(STANDIN, "w") as h:
+    h.write(f'#!/bin/sh\nprintf "%s\\n" "$1" >> "{HEARD}"\n')
+os.chmod(STANDIN, 0o755)
+os.environ.update(HEAVY_DIR=HEAVY, GUARD_DATA=X + "/data", GUARD_TELL=STANDIN)
+sys.path.insert(0, HERE)
+import guard
+
+bad = 0
+
+
+def ok(what, so, more=""):
+    global bad
+    bad += not so
+    print("ok  " if so else "FAIL", what, more if not so else "", flush=True)
+
+
+def run():
+    return subprocess.Popen([guard.PH, "heavy", "echo", "ran"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def ended(p, secs):
+    try:
+        out, err = p.communicate(timeout=secs)
+        return "ran" in out, err
+    except subprocess.TimeoutExpired:
+        return False, ""
+
+
+def minute(**more):
+    return {"t": time.time(), "load": 60, "pressure": 1, "connect": [0.1, 0.1], "rows": {}, **more}
+
+
+heard = lambda: open(HEARD).read().splitlines()
+calm = HEAVY + "/calm"
+rules = guard.Rules()
+
+# 1. A run of 13 minutes was let in on a full Mac: a place was free, the load under 120, and macOS warned but wasn't critical
+free, err = ended(run(), 40)
+ok("without the guard ph heavy lets a run in", free, err or "the Mac has no room now, so this check says nothing: play it later")
+guard.act(rules, minute(pressure=2, load=100))
+held = run()
+came, err = ended(held, 25)
+ok("with macOS's warning the same run waits", not came, err)
+guard.act(rules, minute())
+guard.act(rules, minute())
+ok("2 quiet minutes don't let it go yet", held.poll() is None and os.path.exists(calm))
+guard.act(rules, minute())
+came, err = ended(held, 45)
+ok("after the 3rd quiet minute it goes", came, err)
+ok("and it was told why it waited", "the guard" in err and "short of memory" in err, err)
+ok("nobody was woken for that", heard() == [], heard())
+
+# 2. A high load and slow connections wake the phantom, once
+guard.act(rules, minute(load=150))
+ok("1 minute over the limit wakes nobody", heard() == [])
+guard.act(rules, minute(load=200, rows={"pane:shop": {"cores": 4.0, "heavy": 0, "mb": 900}, "pane:till": {"cores": 1.0, "heavy": 1.0, "mb": 900}}))
+said = heard()
+ok("the 2nd one does", len(said) == 1 and "the load is 200" in said[0], said)
+ok("it names who isn't in ph heavy, and only that one", "shop 4.0 not through ph heavy" in said[0] and "till 1.0," not in said[0] and "till 1.0 not" not in said[0], said)
+guard.act(rules, minute(load=250))
+ok("it isn't said again a minute later", len(heard()) == 1)
+guard.act(rules, minute(connect=[5.0, 4.0]))
+guard.act(rules, minute(connect=[5.0, None]))
+guard.act(rules, minute(connect=[5.0, 0.2]))
+ok("1 slow address wakes nobody", len(heard()) == 1)
+guard.act(rules, minute(connect=[5.0, 4.6]))
+guard.act(rules, minute(connect=[5.0, 5.0]))
+ok("2 slow ones twice do", len(heard()) == 2 and "connections hang" in heard()[-1], heard())
+os.environ["GUARD_TELL"] = guard.TELL[0] = "/usr/bin/false"
+deaf = guard.Rules()
+[guard.act(deaf, minute(load=200)) for _ in range(2)]
+guard.TELL[0] = STANDIN
+guard.act(deaf, minute(load=200))
+ok("what didn't reach the phantom is said again", len(heard()) == 3, heard())
+
+# 3. A calm file of somebody else stays as it is
+with open(calm, "w") as h:
+    h.write("50 1 40 for a test\n")
+other = guard.Rules()
+guard.act(other, minute(pressure=2))
+[guard.act(other, minute()) for _ in range(3)]
+ok("somebody else's calm isn't changed or removed", os.path.exists(calm) and open(calm).read() == "50 1 40 for a test\n")
+os.remove(calm)
+
+# 4. A guard that dies while it holds doesn't hold anybody for long
+guard.hold(time.time() + 60)
+late = run()
+came, err = ended(late, 8)
+ok("held by a guard that is gone", not came, err)
+came, err = ended(late, 130)
+ok("and let go when its time is over", came, err)
+if os.path.exists(calm):
+    os.remove(calm)
+
+# 5. It comes back when its process is killed
+loop = subprocess.Popen(["/bin/sh", HERE + "/run.sh"], stderr=subprocess.DEVNULL, env={**os.environ, "GUARD_TELL": STANDIN}, start_new_session=True)
+kids = lambda: [int(x) for x in subprocess.run(["/usr/bin/pgrep", "-P", str(loop.pid)], capture_output=True, text=True).stdout.split()]
+time.sleep(4)
+first = kids()
+os.kill(first[0], signal.SIGKILL)
+time.sleep(16)
+second = kids()
+ok("killed, it is back after 10 seconds", len(second) == 1 and second != first, (first, second))
+os.killpg(loop.pid, signal.SIGTERM)
+loop.wait()
+print("all green" if not bad else f"{bad} red")
+sys.exit(bad > 0)

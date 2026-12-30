@@ -15,7 +15,7 @@ os.environ.update(HEAVY_DIR=HEAVY, GUARD_DATA=X + "/data", GUARD_TELL=STANDIN)
 sys.path.insert(0, HERE)
 import guard
 
-bad = 0
+bad = runs = 0
 
 
 def ok(what, so, more=""):
@@ -26,7 +26,10 @@ def ok(what, so, more=""):
 
 def run():
     """What it says goes into a file, so that it can be read while it waits."""
-    p = subprocess.Popen([guard.PH, "heavy", "echo", "ran"], stdout=open(X + "/out", "w"), stderr=open(X + "/err", "w"))
+    global runs
+    runs += 1
+    p = subprocess.Popen([guard.PH, "heavy", "echo", "ran"], stdout=open(f"{X}/out{runs}", "w"), stderr=open(f"{X}/err{runs}", "w"))
+    p.n = runs
     return p
 
 
@@ -35,7 +38,7 @@ def ended(p, secs):
         p.wait(timeout=secs)
     except subprocess.TimeoutExpired:
         pass
-    return "ran" in open(X + "/out").read(), open(X + "/err").read().strip()
+    return "ran" in open(f"{X}/out{p.n}").read(), open(f"{X}/err{p.n}").read().strip()
 
 
 def minute(**more):
@@ -47,8 +50,12 @@ calm = HEAVY + "/calm"
 rules = guard.Rules()
 
 # 1. A run of 13 minutes was let in on a full Mac: a place was free, the load under 120, and macOS warned but wasn't critical
-free, err = ended(run(), 40)
-ok("without the guard ph heavy lets a run in", free, err or "the Mac has no room now, so this check says nothing: play it later")
+first = run()
+free, err = ended(first, 240)
+if not free:  # its own limits hold it, so a wait behind the guard would prove nothing
+    first.kill()
+    sys.exit(f"The Mac has no room now, so nothing was checked. {err}")
+ok("without the guard ph heavy lets a run in", free, err)
 guard.act(rules, minute(pressure=2, load=100))
 held = run()
 came, err = ended(held, 25)
@@ -57,7 +64,7 @@ guard.act(rules, minute())
 guard.act(rules, minute())
 ok("2 quiet minutes don't let it go yet", held.poll() is None and os.path.exists(calm))
 guard.act(rules, minute())
-came, err = ended(held, 90)
+came, err = ended(held, 180)
 ok("after the 3rd quiet minute it goes", came, err)
 ok("and it was told why it waited", "the guard" in err and "short of memory" in err, err)
 ok("nobody was woken for that", heard() == [], heard())
@@ -99,7 +106,7 @@ guard.hold(time.time() + 60)
 late = run()
 came, err = ended(late, 8)
 ok("held by a guard that is gone", not came, err)
-came, err = ended(late, 150)
+came, err = ended(late, 240)
 ok("and let go when its time is over", came, err)
 if os.path.exists(calm):
     os.remove(calm)

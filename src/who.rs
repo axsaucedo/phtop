@@ -121,6 +121,7 @@ pub struct Row {
     pub lock: Option<&'static str>,
     /// It is the agent itself, and not something that an agent started.
     pub agent: bool,
+    /// An agent runs in another part of the row, or below it.
     pub agent_inside: bool,
     /// In the tree.
     pub depth: usize,
@@ -532,6 +533,10 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
     let mut parts: HashMap<Key, Vec<usize>> = HashMap::new();
     whose.iter().enumerate().for_each(|(i, w)| parts.entry(w.root).or_default().push(i));
     let at: HashMap<i32, usize> = all.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
+    let is_one = |p: &Proc| slow.agent(p).is_some() || named_agent(p);
+    // What stands above an agent, by whatever name: if it ends, the agent may end with it.
+    let by: HashMap<i32, &Proc> = all.iter().map(|p| (p.pid, p)).collect();
+    let holds: HashSet<i32> = all.iter().filter(|p| is_one(p)).flat_map(|p| line(&by, p).skip(1).map(|q| q.pid)).collect();
     let mut busy = HashMap::new();
     let mut rows = Vec::new();
     for (key, group) in parts {
@@ -576,8 +581,8 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 age: p.age,
                 kind,
                 lock: whose[i].lock,
-                agent: slow.agent(p).is_some() || named_agent(p),
-                agent_inside: false,
+                agent: is_one(p),
+                agent_inside: holds.contains(&p.pid),
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -609,7 +614,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
             top = *next;
         }
         let mut r = one(top);
-        r.agent_inside = group.iter().any(|&i| i != top && (slow.agent(&all[i]).is_some() || named_agent(&all[i])));
+        r.agent_inside |= group.iter().any(|&i| i != top && is_one(&all[i]));
         (r.n, r.cores) = (group.len(), cores);
         r.mem = group.iter().map(|i| all[*i].mem).sum();
         r.disk = group.iter().map(|i| all[*i].disk).sum();
@@ -1014,5 +1019,15 @@ mod ending_tests {
         let rows = rows(&all, &Slow::default(), &mut Memory::default(), false, &|_| String::new());
         assert!(!rows[0].agent);
         assert!(rows[0].agent_inside);
+    }
+
+    #[test]
+    fn an_agent_below_a_program_is_reported_in_the_tree_too() {
+        let p = |pid, ppid, name: &str| Proc { pid, ppid, pgid: pid, start: 1, mine: true, name: name.into(), ..Default::default() };
+        let all = [p(12, 1, "fixture"), p(13, 12, "helper"), p(14, 13, "codex"), p(15, 12, "other")];
+        let rows = rows(&all, &Slow::default(), &mut Memory::default(), true, &|_| String::new());
+        let mut inside: Vec<_> = rows.iter().map(|r| (r.key.0, r.agent_inside)).collect();
+        inside.sort();
+        assert_eq!(inside, [(12, true), (13, true), (14, false), (15, false)]);
     }
 }

@@ -1019,6 +1019,10 @@ mod ending_tests {
         let rows = rows(&all, &Slow::default(), &mut Memory::default(), false, &|_| String::new());
         assert!(!rows[0].agent);
         assert!(rows[0].agent_inside);
+        // Beside the program that names the row, and not below it.
+        let all = [p(12, 1, "sh"), p(13, 12, "fixture"), p(14, 12, "codex")];
+        let row = super::rows(&all, &Slow::default(), &mut Memory::default(), false, &|_| String::new()).remove(0);
+        assert_eq!((row.key.0, row.agent_inside), (13, true));
     }
 
     #[test]

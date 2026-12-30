@@ -483,4 +483,23 @@ mod tests {
         let depth: Vec<usize> = a.rows.iter().map(|r| r.depth).collect();
         assert_eq!((names(&a), depth), (vec!["small", "child", "kid", "large"], vec![0, 1, 1, 0]));
     }
+
+    #[test]
+    fn x_and_f_only_ask_and_a_result_goes_away_with_any_key() {
+        let mut app = App::new();
+        for (key, force) in [('x', false), ('f', true)] {
+            app.press(Press::Char(key));
+            assert_eq!(app.ending.take(), Some(force));
+        }
+        for (key, asks) in [('x', None), ('y', None), ('f', Some(true))] {
+            app.results = vec!["stayed".into()];
+            app.press(Press::Over);
+            assert!(!app.results.is_empty());
+            app.press(Press::Char(key));
+            assert_eq!((app.ending.take(), app.results.len()), (asks, 0));
+        }
+        app.finding = true;
+        app.press(Press::Char('x'));
+        assert_eq!((app.ending, app.find.as_str()), (None, "x"));
+    }
 }

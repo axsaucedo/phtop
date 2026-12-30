@@ -272,6 +272,26 @@ mod tests {
         assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());
     }
+
+    #[test]
+    fn the_question_says_whether_an_agent_works_or_rests_and_what_others_may_use() {
+        let p = mac::Proc { pid: 325, start: 17, mine: true, name: "fixture".into(), ..Default::default() };
+        let mut r = who::rows(&[p], &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new()).remove(0);
+        r.lock = None;
+        for (agent, kind, says) in [
+            (true, Kind::Agent, "an agent at work"),
+            (true, Kind::Codex, "an agent at work"),
+            (true, Kind::Resting, "a resting agent"),
+            (false, Kind::Agent, ""),
+            (false, Kind::Yours, "others may still use it"),
+            (false, Kind::Detached, "others may still use it"),
+            (false, Kind::LeftOver, "others may still use it"),
+        ] {
+            (r.agent, r.kind) = (agent, kind);
+            assert_eq!(Target::from(&r).unwrap().warning(), says);
+        }
+    }
+
     #[test]
     fn the_question_freezes_only_free_live_rows_and_force_uses_only_survivors() {
         let p = mac::Proc { pid: 325, start: 17, mine: true, name: "fixture".into(), ..Default::default() };
@@ -282,6 +302,10 @@ mod tests {
         let mut ending = Ending::default();
         let picked = ending.selection(&app, false).unwrap();
         assert_eq!(picked[0].name, "fixture");
+        // One that was chosen and has no row any more: not even the other one is asked about.
+        app.chosen.insert((326, 17));
+        assert!(ending.selection(&app, false).is_err());
+        app.chosen.remove(&(326, 17));
         app.rows[0].name = "other".into();
         app.rows[0].ended = true;
         assert!(ending.selection(&app, false).is_err());

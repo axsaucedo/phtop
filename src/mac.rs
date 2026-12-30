@@ -314,4 +314,14 @@ mod tests {
         assert_eq!(home_of(Some(&known), [2; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
         assert_eq!(home_of(Some(&known), [1; 16], || panic!("the path is asked once for each file")), Home::Other);
     }
+
+    #[test]
+    fn only_the_same_number_and_start_is_the_same_program() {
+        let me = std::process::id() as i32;
+        let start = began(me).unwrap();
+        assert_eq!((alive((me, start)), alive((me, start + 1))), (Some(true), Some(false)));
+        let mut child = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        child.wait().unwrap();
+        assert_eq!(alive((child.id() as i32, 1)), Some(false));
+    }
 }

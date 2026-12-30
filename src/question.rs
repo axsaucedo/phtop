@@ -151,12 +151,21 @@ fn answer(code: &str, mut next: impl FnMut() -> Result<u8>) -> Result<()> {
     Ok(())
 }
 
-pub fn confirm(pane_name: &str, msg: &str, screen: impl FnOnce(&str) -> String) -> Result<Report> {
-    let clear = Report(output);
-    output(&format!("\x1b]7501;state=blocked:kind=permission:msg={}\x1b\\", base64(msg.as_bytes())))?;
-    let until = Instant::now() + Duration::from_secs(1);
+/// All from the report to the last digit, in the only order that is safe: no digit is made before ph has shown the report and no key comes any more.
+fn steps(
+    say: fn(&str) -> Result<()>,
+    msg: &str,
+    limit: Duration,
+    mut seen: impl FnMut(Instant) -> Result<bool>,
+    settle: impl FnOnce() -> Result<()>,
+    make: impl FnOnce() -> Result<String>,
+    read: impl FnOnce(&str) -> Result<()>,
+) -> Result<Report> {
+    let clear = Report(say);
+    say(&format!("\x1b]7501;state=blocked:kind=permission:msg={}\x1b\\", base64(msg.as_bytes())))?;
+    let until = Instant::now() + limit;
     loop {
-        let ok = blocked(&listing(until)?, pane_name, msg);
+        let ok = seen(until)?;
         if Instant::now() >= until {
             return Err(NO_BLOCK);
         }
@@ -165,17 +174,28 @@ pub fn confirm(pane_name: &str, msg: &str, screen: impl FnOnce(&str) -> String) 
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    quiet(Instant::now, |until| input(until, &mut [0; 1024]))?;
-    let code = digits(std::fs::File::open("/dev/urandom").map_err(|_| "No random answer was available.")?)?;
-    output(&screen(&code))?;
-    answer(&code, || {
-        let mut b = [0];
-        if input(Instant::now() + Duration::from_secs(3600), &mut b)? == 1 { Ok(b[0]) } else { Err(CANCEL) }
-    })?;
-    if pane()? != pane_name || RESIZED.load(Relaxed) || ENDS.load(Relaxed) || !blocked(&listing(Instant::now() + Duration::from_secs(1))?, pane_name, msg) {
-        return Err(CANCEL);
-    }
-    Ok(clear)
+    settle()?;
+    read(&make()?)?;
+    if seen(Instant::now() + limit)? { Ok(clear) } else { Err(CANCEL) }
+}
+
+pub fn confirm(pane_name: &str, msg: &str, screen: impl FnOnce(&str) -> String) -> Result<Report> {
+    let report = steps(
+        output,
+        msg,
+        Duration::from_secs(1),
+        |until| Ok(pane()? == pane_name && blocked(&listing(until)?, pane_name, msg)),
+        || quiet(Instant::now, |until| input(until, &mut [0; 1024])),
+        || digits(std::fs::File::open("/dev/urandom").map_err(|_| "No random answer was available.")?),
+        |code| {
+            output(&screen(code))?;
+            answer(code, || {
+                let mut b = [0];
+                if input(Instant::now() + Duration::from_secs(3600), &mut b)? == 1 { Ok(b[0]) } else { Err(CANCEL) }
+            })
+        },
+    )?;
+    if RESIZED.load(Relaxed) || ENDS.load(Relaxed) { Err(CANCEL) } else { Ok(report) }
 }
 
 #[cfg(test)]
@@ -272,6 +292,45 @@ mod tests {
         assert!(foreground(3, 3, 3, 3));
         for (session, input, output) in [(2, 3, 3), (3, 2, 3), (3, 3, 2), (3, -1, -1)] {
             assert!(!foreground(3, session, input, output));
+        }
+    }
+
+    /// What each step did, with the report written as its state. `fails` is the step that says no, and `shown` how often ph shows the report.
+    fn run(fails: &str, shown: usize) -> (bool, Vec<String>) {
+        thread_local!(static DID: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
+        fn did(s: &str) {
+            DID.with_borrow_mut(|d| d.push(s.into()));
+        }
+        fn say(s: &str) -> Result<()> {
+            did(if s.contains("state=clear") { "clear" } else { "blocked" });
+            Ok(())
+        }
+        let step = |s: &str| {
+            did(s);
+            if s == fails { Err(CANCEL) } else { Ok(()) }
+        };
+        let mut looks = 0;
+        let seen = |_| {
+            looks += 1;
+            step("look").map(|()| looks <= shown)
+        };
+        let ok = steps(say, "End 2?", Duration::from_millis(50), seen, || step("quiet"), || step("digits").map(|()| "0273".into()), &step).map(drop).is_ok();
+        let mut all = DID.take();
+        all.dedup();
+        (ok, all)
+    }
+
+    #[test]
+    fn the_digits_are_made_only_after_ph_has_shown_the_report_and_the_keys_are_quiet() {
+        assert_eq!(run("", 9), (true, ["blocked", "look", "quiet", "digits", "0273", "look", "clear"].map(String::from).to_vec()));
+        // The report was gone when the digits had been typed.
+        assert_eq!(run("", 1), (false, ["blocked", "look", "quiet", "digits", "0273", "look", "clear"].map(String::from).to_vec()));
+        // Never shown within the time.
+        assert_eq!(run("", 0), (false, ["blocked", "look", "clear"].map(String::from).to_vec()));
+        for (i, fails) in ["look", "quiet", "digits", "0273"].iter().enumerate() {
+            let (ok, all) = run(fails, 9);
+            assert!(!ok);
+            assert_eq!(all, [&["blocked", "look", "quiet", "digits", "0273"][..i + 2], &["clear"]].concat());
         }
     }
 }

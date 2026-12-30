@@ -321,7 +321,7 @@ fn lock(k: &Known) -> Option<&'static str> {
     if k.above {
         return Some("An agent runs below it, and would end with it.");
     }
-    if k.home == Home::Unknown {
+    if k.home == Home::Unknown && matches!(k.owner, Owner::Outside | Owner::Pane) {
         return Some("macOS doesn't say which file it runs.");
     }
     match k.owner {
@@ -908,10 +908,10 @@ mod tests {
         let r = rows(&all, &slow, &mut Memory::default(), false, &lost);
         let is = |pid| r.iter().find(|r| r.key.0 == pid).is_some_and(|r| r.lock.is_none());
         assert_eq!((is(61), is(97)), (false, true));
-        for home in [(40, Home::Unknown), (70, Home::Unknown), (71, Home::System)] {
+        for home in [(40, Home::Unknown), (70, Home::Unknown), (71, Home::System), (97, Home::Unknown)] {
             all.iter_mut().filter(|p| p.pid == home.0).for_each(|p| p.home = home.1);
         }
-        assert_eq!(free(&all, &slow, &mut Memory::default(), &[40, 70, 71]), [false; 3]);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[40, 70, 71, 97]), [true, false, false, false]);
     }
 
     #[test]

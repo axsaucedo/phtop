@@ -321,6 +321,14 @@ count = guard.fresh("trial")
 guard.trial(count, minute(error="IndexError"))
 os.remove(calm)
 ok("a calm that is over isn't counted as holding", count["held"] == 0 and count["holds"] == [], count)
+
+# The hour of a hold is said in a minute with a warning, when 1 run may really go
+said, start, tells = len(heard()), time.time(), guard.Rules()
+[guard.act(tells, minute(t=start + 60 * i, pressure=1 if i == 60 else 2)) for i in range(61)]
+ok("in a quiet 60th minute it doesn't say that 1 run may go", heard()[said:] == [], heard()[said:])
+guard.act(tells, minute(t=start + 60 * 61, pressure=2))
+ok("but in the next one with a warning, and so it is", len(heard()) == said + 1 and guard.level() == "120 1", heard()[said:])
+guard.free()
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

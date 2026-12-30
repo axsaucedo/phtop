@@ -43,7 +43,7 @@ class Rules:
         if self.held:
             if self.since is None:
                 self.since = t
-            if t - max(self.since, self.said.get("hold", 0)) >= LONG:
+            if not self.quiet and t - max(self.since, self.said.get("hold", 0)) >= LONG:
                 acts.append(("wake", "hold"))
         slow = [s for s in r.get("connect") or [] if s is not None]
         for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):

@@ -108,6 +108,11 @@ def left():
     return min(ends) if ends else None
 
 
+def holds():
+    """Whether a calm of its own holds runs now. One that is over can still lie there, as after 10 blind minutes."""
+    return ours() is True and (left() or 0) > 0
+
+
 def look():
     """What stands in the place of calm: "none", one to write "anew", one of ours that still "holds", or one that "stays"."""
     is_ours, rest = ours(), left()
@@ -261,7 +266,7 @@ def trial(s, r):
         s["own"] += own - s["last"] if s["last"] is not None and own >= s["last"] else 0
         s["last"] = own
     s["warned"] = s.get("warned", 0) + (r.get("pressure", 1) >= 2)
-    if ours():
+    if holds():
         s["held"] += 1
         if s["holds"] and r["t"] - s["holds"][-1][1] < 90:
             s["holds"][-1][1] = r["t"]
@@ -328,7 +333,7 @@ def main():
                 pass
             s["told"] = tell(result(s))  # if it doesn't arrive it is said again in a minute
         saved = state(s)
-        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": ours() is True}
+        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds()}
         try:
             if day != time.strftime("%Y-%m-%d", time.gmtime()):
                 day = time.strftime("%Y-%m-%d", time.gmtime())

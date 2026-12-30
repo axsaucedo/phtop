@@ -312,6 +312,15 @@ with open(calm, "w") as h:
 said = whole(X + "/data-person", "w" * 60)
 os.remove(calm)
 ok("the end of the trial doesn't say that macOS never warned when it did", len(said) == 1 and "never warned" not in said[0] and "warned of memory in 60 minutes" in said[0], said)
+
+# A calm of its own whose time is over holds nothing, so its minutes don't count
+with open(calm, "w") as h:
+    h.write(f"0 1 40 {clock(-3600)} {guard.MARK}\n")
+os.utime(calm, (time.time() - 7200,) * 2)
+count = guard.fresh("trial")
+guard.trial(count, minute(error="IndexError"))
+os.remove(calm)
+ok("a calm that is over isn't counted as holding", count["held"] == 0 and count["holds"] == [], count)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

@@ -309,15 +309,16 @@ fn lock(k: &Known) -> Option<&'static str> {
     }
 }
 
-const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "env", "ph", "timeout", "caffeinate"];
+const SHELLS: [&str; 9] = ["sh", "bash", "zsh", "dash", "env", "ph", "ph-dev", "timeout", "caffeinate"];
 
 /// The program itself, what started it, and so on up to the first one below launchd.
 fn line<'a>(at: &'a HashMap<i32, &'a Proc>, p: &'a Proc) -> impl Iterator<Item = &'a Proc> {
     std::iter::successors(Some(p), |q| at.get(&q.ppid).copied().filter(|u| u.pid > 1 && u.pid != q.pid)).take(50)
 }
 
+/// ph, and ph-dev, by which a new version of it is tried.
 fn is_ph(p: &Proc) -> bool {
-    p.name == "ph"
+    p.name == "ph" || p.name == "ph-dev"
 }
 
 /// Each program with its owner. `folder` says where one works.
@@ -681,6 +682,16 @@ mod tests {
         let (all, slow) = mac();
         let r = look(&all, &slow, &mut Memory::default());
         assert_eq!((r[&21].agent, r[&40].agent, r[&70].agent), (true, false, false));
+    }
+
+    #[test]
+    fn ph_dev_is_a_ph_too_with_all_that_runs_in_it() {
+        let (mut all, slow) = mac();
+        all.splice(0..0, [p(5, 1, 5, "ph-dev"), p(6, 5, 6, "zsh"), p(7, 6, 7, "shop")]);
+        let m = &mut Memory::default();
+        let r = look(&all, &slow, m);
+        assert_eq!((r[&5].n, r[&5].kind, r[&10].kind), (3, Kind::OtherPh, Kind::Ph));
+        assert_eq!(free(&all, &slow, m, &[5, 6, 7]), [false; 3]);
     }
 
     #[test]

@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Checks the guard with the real `ph heavy`, in a folder of its own and with a stand-in phantom. Takes about 4 minutes and no core.
-Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one."""
+Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one.
+
+    check.py --quick         only what needs no ph heavy"""
 import json, os, re, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +49,22 @@ def minute(**more):
 
 heard = lambda: open(HEARD).read().splitlines()
 calm = HEAVY + "/calm"
+
+# 0. Without ph heavy: what the phantom hears is so
+tells = guard.Rules()
+guard.act(tells, minute(pressure=2, load=200))
+guard.act(tells, minute(load=200))
+ok("it says that runs wait, also in the quiet minutes before it lets go", "lets new runs of ph heavy wait" in heard()[-1], heard())
+with open(calm, "w") as h:
+    h.write("50 1 40 for a test\n")
+tells = guard.Rules()
+[guard.act(tells, minute(pressure=2, load=200)) for _ in range(2)]
+ok("it doesn't say so when somebody else's calm stands", "runs of ph heavy wait" not in heard()[-1] and "somebody else" in heard()[-1], heard())
+os.remove(calm)
+open(HEARD, "w").close()
+if sys.argv[1:] == ["--quick"]:
+    print("all green" if not bad else f"{bad} red")
+    sys.exit(bad > 0)
 rules = guard.Rules()
 
 # 1. A run of 13 minutes was let in on a full Mac: a place was free, the load under 120, and macOS warned but wasn't critical

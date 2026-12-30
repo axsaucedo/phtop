@@ -110,7 +110,8 @@ def words(why, r):
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
         "From the guard of the Mac:", first,
-        "macOS warns of memory, so new runs of ph heavy wait." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory, and the guard holds no run.",
+        "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
+        {True: "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
         f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
 
 

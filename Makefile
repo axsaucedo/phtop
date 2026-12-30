@@ -8,15 +8,15 @@ help: ## this list
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /: /'
 
 test: ## the rules and the files, without the waits of the whole check. Under a minute
-	@mkdir -p tmp; $(PY) guard/check.py --quick
+	@mkdir -p tmp; $(PY) phtop/check.py --quick
 
 test-all: ## everything before a merge: the guard with the real ph heavy, a stand-in phantom and a folder of its own. About 4 minutes
-	@mkdir -p tmp; $(PY) guard/check.py
+	@mkdir -p tmp; $(PY) phtop/check.py
 
 test-plugin: ## ph takes it in, starts it again after a restart and lets it go, in a ph of its own. About 3 minutes
-	@sh guard/plugin-check.sh "$(PH_SRC)"
+	@sh phtop/plugin-check.sh "$(PH_SRC)"
 
 lint: ## what a program can see without running it: names that don't exist, and faults in the shell script
-	@ruff check --quiet --no-cache --select E9,F guard && shellcheck guard/*.sh && echo "lint: clean"
+	@ruff check --quiet --no-cache --select E9,F phtop && shellcheck phtop/*.sh && echo "lint: clean"
 
 .PHONY: help test test-all test-plugin lint

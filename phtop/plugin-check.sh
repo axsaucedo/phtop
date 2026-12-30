@@ -10,7 +10,7 @@ done
 mkdir -p "$HERE/tmp"
 W=$(mktemp -d "$HERE/tmp/plugin-XXXXXX")  # a new one each time, so nothing has to be deleted
 mkdir "$W/workflows"
-sed "s|@REPO@|$HERE|g" "$HERE/guard/plugin.wf" > "$W/workflows/guard.wf"
+sed "s|@REPO@|$HERE|g" "$HERE/phtop/plugin.wf" > "$W/workflows/guard.wf"
 cd "$PH_SRC"
 PH_RUNNER_TMP=$W/runner PH_BIN=$PH_SRC/target/release/ph PATH=$PH_SRC/target/tools/release:$PATH \
   target/tools/release/runner run --daemon-cmd "$PH_SRC/target/release/ph daemon {sock} {state} {log} {restore}" \

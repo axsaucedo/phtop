@@ -11,7 +11,7 @@ import fcntl, json, os, re, socket, subprocess, sys, threading, time
 
 PH = os.environ.get("PH_BIN") or "ph"
 DIR = os.environ.get("PH_DIR") or os.path.expanduser("~/.ph")
-DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/mac-top"
+DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/phtop"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts

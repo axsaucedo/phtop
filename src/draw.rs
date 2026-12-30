@@ -293,8 +293,8 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
         "done" | "idle" => ", resting",
         _ => "",
     };
-    let of = if r.n > 1 { format!("{} programs, the first is number {}", r.n, r.key.0) } else { format!("1 program, number {}", r.key.0) };
-    let mut l = vec![(r.name.clone(), None, true), (format!("{of}. It has run for {}.", long(r.age)), Some(DIM), false)];
+    let of = if r.n > 1 { format!("number {}, and {} more that belong to it", r.key.0, r.n - 1) } else { format!("number {}", r.key.0) };
+    let mut l = vec![(r.name.clone(), None, true), (format!("It is {of}. It has run for {}.", long(r.age)), Some(DIM), false)];
     if !r.session.is_empty() {
         l.push((format!("Session {}{state}", r.session), None, false));
     }

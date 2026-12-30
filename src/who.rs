@@ -391,15 +391,18 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
             rows.extend(group.iter().map(|i| one(*i)));
             continue;
         }
-        // A shell only starts the program that counts, so the row has that one's name.
+        // A shell only starts the program that counts, so the row is that one: its name, its number, and what is ended if it is chosen.
         let mut top = root;
         while SHELLS.contains(&all[top].name.as_str()) && !matches!(kind, Kind::Ph | Kind::OtherPh) {
-            let mut under = sorted.iter().filter(|i| all[**i].ppid == all[top].pid);
-            let Some(next) = under.clone().find(|i| !SHELLS.contains(&all[**i].name.as_str())).or_else(|| under.next()) else { break };
+            // The one that began first, so that it stays the same one as long as it runs.
+            let under = |shell: bool| {
+                let of = group.iter().filter(|i| all[**i].ppid == all[top].pid && SHELLS.contains(&all[**i].name.as_str()) == shell);
+                of.min_by_key(|i| all[**i].key().1)
+            };
+            let Some(next) = under(false).or_else(|| under(true)) else { break };
             top = *next;
         }
-        let mut r = one(root);
-        r.name = all[top].name.clone();
+        let mut r = one(top);
         (r.n, r.cores) = (group.len(), cores);
         r.mem = group.iter().map(|i| all[*i].mem).sum();
         r.disk = group.iter().map(|i| all[*i].disk).sum();
@@ -456,19 +459,19 @@ mod tests {
         let r = look(&all, &slow, &mut Memory::default());
         let is = |pid: i32| (r[&pid].name.as_str(), r[&pid].n, r[&pid].session.as_str(), r[&pid].kind);
         assert_eq!(is(21), ("agent", 1, "lantern-shop", Kind::Agent));
-        assert_eq!(is(30), ("test-shop", 3, "lantern-shop", Kind::InHeavy));
+        assert_eq!(is(32), ("test-shop", 3, "lantern-shop", Kind::InHeavy));
         assert_eq!(is(40), ("server", 2, "lantern-shop", Kind::Agent));
         assert_eq!(is(10), ("ph", 2, "", Kind::Ph)); // with the shell of the pane
         assert_eq!(is(50), ("board", 1, "", Kind::Floor));
-        assert_eq!(is(60), ("python3", 2, "", Kind::Guard));
+        assert_eq!(is(61), ("python3", 2, "", Kind::Guard));
         assert_eq!(is(70), ("browser", 2, "", Kind::Yours));
         assert_eq!(is(80), ("indexer", 1, "", Kind::Mac));
-        assert_eq!(r[&30].piece, "y12");
+        assert_eq!(r[&32].piece, "y12");
         assert_eq!(is(90), ("ph", 1, "lantern-shop", Kind::Agent)); // such as ph wait
-        assert_eq!(is(92), ("codex", 2, "", Kind::Codex));
-        assert_eq!(is(95), ("own-test", 3, "", Kind::InHeavy)); // from a shell of the person's own in ph
+        assert_eq!(is(93), ("codex", 2, "", Kind::Codex));
+        assert_eq!(is(97), ("own-test", 3, "", Kind::InHeavy)); // from a shell of the person's own in ph
         assert_eq!(is(99), ("root-thing", 1, "lantern-shop", Kind::Others));
-        for pid in [10, 50, 60, 80, 99] {
+        for pid in [10, 50, 61, 80, 99] {
             assert!(r[&pid].kind.locked());
         }
     }
@@ -517,13 +520,22 @@ mod tests {
         let r = look(&all, &slow, &mut m);
         assert_eq!((r[&5].name.as_str(), r[&5].n, r[&5].kind), ("ph", 3, Kind::OtherPh));
         assert_eq!((r[&10].n, r[&10].kind), (2, Kind::Ph));
-        assert_eq!((r[&34].n, r[&34].kind), (2, Kind::Agent));
-        assert_eq!(r[&30].kind, Kind::InHeavy);
+        assert_eq!((r[&35].n, r[&35].kind), (2, Kind::Agent));
+        assert_eq!(r[&32].kind, Kind::InHeavy);
         // The real one is known also after its last agent.
         all.retain(|p| ![21, 30, 31, 32, 34, 35].contains(&p.pid));
         slow.agents.clear();
         let r = look(&all, &slow, &mut m);
         assert_eq!((r[&5].kind, r[&10].kind, r[&20].kind), (Kind::OtherPh, Kind::Ph, Kind::InPh));
+    }
+
+    #[test]
+    fn a_row_is_the_program_that_it_names_and_not_the_shell_above_it() {
+        let (mut all, slow) = mac();
+        all.push(Proc { mem: 9999, ..p(98, 96, 96, "larger-one") }); // it began later, so the row stays the first one
+        let r = look(&all, &slow, &mut Memory::default());
+        assert_eq!((r[&97].name.as_str(), r[&97].n), ("own-test", 4));
+        assert!([95, 96, 98].iter().all(|pid| !r.contains_key(pid)));
     }
 
     #[test]
@@ -535,7 +547,7 @@ mod tests {
         look(&all, &slow, &mut m);
         assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Agent);
         let r = look(&all, &slow, &mut m);
-        assert_eq!((r[&40].kind, r[&30].kind), (Kind::PastHeavy, Kind::InHeavy));
+        assert_eq!((r[&40].kind, r[&32].kind), (Kind::PastHeavy, Kind::InHeavy));
         all[7].cores = 0.0;
         assert_eq!(look(&all, &slow, &mut m)[&40].kind, Kind::Agent);
     }

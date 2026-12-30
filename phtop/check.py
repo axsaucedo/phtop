@@ -5,7 +5,7 @@ Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac 
     check.py --quick         the rules, the files and the trial, with made-up minutes
     check.py --hold          a run that waits, and what the phantom hears
     check.py --late          a guard that is gone, a long hold, and one that is killed"""
-import os, resource, signal, subprocess, sys, tempfile, time, types
+import importlib.util, inspect, os, resource, signal, subprocess, sys, tempfile, time, types
 
 PART = " ".join(sys.argv[1:])
 if PART not in ("--quick", "--hold", "--late"):
@@ -112,15 +112,23 @@ if PART == "--quick":
 
     # A program can write its whole command line where its name stands
     import measure
-    odd = subprocess.Popen(["made-up: --token=made-up /for/made-up", "20"], executable="/bin/sleep")
+    odd = [subprocess.Popen([title, "20"], executable="/bin/sleep") for title in ("made-up: --token=made-up /for/made-up", "--key=made-up", "made-up\tword", "made-up")]
     time.sleep(0.5)
     try:
         seen = measure.snapshot({os.getpid(): "check"})
     except Exception as e:
         seen = {"error": type(e).__name__}
-    odd.kill()
-    odd.wait()
+    for p in odd:
+        p.kill()
+        p.wait()
     ok("a name is a name, and no command line", "made-up" not in str(seen) and "sleep" in seen.get("pane:check", {}).get("by", {}), seen.get("pane:check", seen.get("error")))
+    ok("what others' programs call themselves counts only as 1 plain word", [measure.named(0, w) for w in ("/usr/sbin/made-up", "made-up --key", "--key=made-up", "made\tup", "")] == ["made-up"] + ["unknown"] * 4)
+    # The recorder of the nights has a copy of the same rule
+    spec = importlib.util.spec_from_file_location("record", os.path.join(HERE, "../.github/adrs/001-phtop/research/spikes/record.py"))
+    if os.path.exists(spec.origin):
+        record = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(record)
+        ok("the recorder of the nights has the same rule", inspect.getsource(record.named) == inspect.getsource(measure.named))
     try:
         seen = measure.snapshot()
     except Exception as e:

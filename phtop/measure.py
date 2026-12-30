@@ -27,12 +27,12 @@ def out(*a):
 
 
 def named(pid, said):
-    """Its name of at most 32 letters. What ps says is the program's own word, and can be a whole command line: then macOS is asked."""
-    if " " not in said:
-        return said.split("/")[-1][:32]
+    """Its name of at most 32 letters, by macOS. What ps says is the program's own word, and can be a command line: it counts only for
+    programs of others, which macOS doesn't name, and only if it is 1 plain word."""
     b = ctypes.create_string_buffer(64)
-    lib.proc_name(pid, b, 64)
-    return b.value.decode(errors="replace")[:32] or "unknown"
+    if lib.proc_name(pid, b, 64) > 0:
+        return b.value.decode(errors="replace")[:32]
+    return said.split("/")[-1][:32] if re.fullmatch(r"[^\s=]+", said) else "unknown"
 
 
 def seconds(t):

@@ -263,6 +263,9 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
                     if let Some(force) = app.ending.take() {
                         typed.clear();
                         app.note = ending.ask(&app, force, &slow, &memory).unwrap_or_else(|e| e).into();
+                        // The rest of a click, a paste or an arrow that closed the question isn't a key for the table.
+                        // SAFETY: it only throws away what waits at the terminal.
+                        unsafe { libc::tcflush(0, libc::TCIFLUSH) };
                         before.clear();
                         draws = true;
                         break;

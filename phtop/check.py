@@ -48,6 +48,16 @@ def ended(p, secs):
     return "ran" in open(f"{X}/out{p.n}").read(), open(f"{X}/err{p.n}").read().strip()
 
 
+def goes(p, secs):
+    """Whether it began, or waits only for ph heavy's own limits, as on a full Mac: then the guard has let it go all the same."""
+    came, err = ended(p, secs)
+    if not came:
+        p.kill()  # or it stands in the line before the next one
+        p.wait()
+    last = err.splitlines()[-1] if err else ""
+    return came or ("waiting" in last and "the guard" not in last), err
+
+
 def minute(**more):
     return {"t": time.time(), "load": 60, "pressure": 1, "connect": [0.1, 0.1], "rows": {}, **more}
 
@@ -122,7 +132,16 @@ if PART == "--quick":
         p.kill()
         p.wait()
     ok("a name is a name, and no command line", "made-up" not in str(seen) and "sleep" in seen.get("pane:check", {}).get("by", {}), seen.get("pane:check", seen.get("error")))
-    ok("what others' programs call themselves counts only as 1 plain word", [measure.named(0, w) for w in ("/usr/sbin/made-up", "made-up --key", "--key=made-up", "made\tup", "")] == ["made-up"] + ["unknown"] * 4)
+    # Programs of others: macOS gives no proc_name for them. The same made-up titles, seen as if they were somebody else's
+    odd = [subprocess.Popen([title, "20"], executable="/bin/sleep") for title in ("made-up: --token=made-up /for/made-up", "--key=made-up", "made-up@made-up", "made-up")]
+    time.sleep(0.5)
+    real_name, measure.lib = measure.lib, types.SimpleNamespace(proc_name=lambda *a: 0, proc_pid_rusage=measure.lib.proc_pid_rusage)
+    seen = measure.snapshot({os.getpid(): "check"})
+    measure.lib = real_name
+    for p in odd:
+        p.kill()
+        p.wait()
+    ok("nor for programs of others", "made-up" not in str(seen) and seen["pane:check"]["by"].get("sleep"), seen["pane:check"])
     # The recorder of the nights has a copy of the same rule
     spec = importlib.util.spec_from_file_location("record", os.path.join(HERE, "../.github/adrs/001-phtop/research/spikes/record.py"))
     if os.path.exists(spec.origin):
@@ -378,8 +397,8 @@ if PART == "--hold":
     guard.act(rules, minute())
     ok("2 quiet minutes don't let it go yet", held.poll() is None and os.path.exists(calm))
     guard.act(rules, minute())
-    came, err = ended(held, 180)
-    ok("after the 3rd quiet minute it goes", came, err)
+    came, err = goes(held, 60)
+    ok("after the 3rd quiet minute it goes", came and not os.path.exists(calm), err)
     ok("and it was told why it waited", "the guard" in err and "short of memory" in err, err)
     ok("nobody was woken for that", heard() == [], heard())
 
@@ -421,7 +440,7 @@ if PART == "--late":
     late = run()
     came, err = ended(late, 8)
     ok("held by a guard that is gone", not came, err)
-    came, err = ended(late, 240)
+    came, err = goes(late, 150)
     ok("and let go when its time is over", came, err)
     if os.path.exists(calm):
         os.remove(calm)
@@ -432,10 +451,13 @@ if PART == "--late":
     until = time.time() + 180
     while time.time() < until and not subprocess.run(["/usr/bin/pgrep", "-P", str(one.pid)], capture_output=True).stdout:
         time.sleep(0.5)
+    if time.time() >= until:
+        one.kill()
+        sys.exit("The Mac has no room now, so the long hold was not checked. " + open(X + "/err-one").read())
     two = run()
     came, err = ended(two, 10)
     ok("after an hour of holding 1 run goes, and a second one waits for it", not came and time.time() < until, err)
-    came, err = ended(two, 180)
+    came, err = goes(two, 90)
     ok("and goes after it", came, err)
     one.wait()
     guard.free()

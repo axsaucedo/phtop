@@ -103,6 +103,23 @@ os.makedirs(X + f"/data-full/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.js
 ok("without a place for its numbers it goes on", round_of(2, X + "/data-full", lambda: 1.0) == 1)
 guard.DATA, guard.connect, guard.held_gb = kept
 del sys.modules["measure"]
+
+# A program can write its whole command line where its name stands
+import measure
+odd = subprocess.Popen(["made-up: --token=made-up /for/made-up", "20"], executable="/bin/sleep")
+time.sleep(0.5)
+try:
+    seen = measure.snapshot({os.getpid(): "check"})
+except Exception as e:
+    seen = {"error": type(e).__name__}
+odd.kill()
+odd.wait()
+ok("a name is a name, and no command line", "made-up" not in str(seen) and "sleep" in seen.get("pane:check", {}).get("by", {}), seen.get("pane:check", seen.get("error")))
+try:
+    seen = measure.snapshot()
+except Exception as e:
+    seen = {"error": type(e).__name__}
+ok("a real look at this Mac finds more than 5 owners", len(seen) > 5, seen.get("error", len(seen)))
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

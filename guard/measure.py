@@ -26,6 +26,15 @@ def out(*a):
         return ""
 
 
+def named(pid, said):
+    """Its name of at most 32 letters. What ps says is the program's own word, and can be a whole command line: then macOS is asked."""
+    if " " not in said:
+        return said.split("/")[-1][:32]
+    b = ctypes.create_string_buffer(64)
+    lib.proc_name(pid, b, 64)
+    return b.value.decode(errors="replace")[:32] or "unknown"
+
+
 def seconds(t):
     s = 0.0
     for part in t.replace("-", ":").split(":"):
@@ -104,7 +113,7 @@ def snapshot(known=None):
     for line in out("ps", "-axo", "pid=,ppid=,time=,rss=,lstart=,pgid=,comm=").splitlines():
         f = line.split(None, 10)
         if len(f) == 11:
-            procs[int(f[0])] = (int(f[1]), seconds(f[2]), int(f[3]) / 1024, " ".join(f[4:9]), f[10].split("/")[-1][:32], int(f[9]))
+            procs[int(f[0])] = (int(f[1]), seconds(f[2]), int(f[3]) / 1024, " ".join(f[4:9]), named(int(f[0]), f[10]), int(f[9]))
     mine = dict(known) if known else panes()
     cached.clear()
     cached.update(mine)

@@ -46,14 +46,14 @@ pub enum Press {
     Char(char),
     Up,
     Down,
-    Left,
-    Right,
     PageUp,
     PageDown,
     Home,
     End,
     Enter,
     Escape,
+    /// Ctrl-C and F10, also while something is typed.
+    Quit,
     Back,
     Click(usize, usize),
     Wheel(bool),
@@ -81,6 +81,8 @@ pub struct App {
     pub at: usize,
     pub top: usize,
     pub open: Option<Key>,
+    /// The list of the keys is open.
+    pub help: bool,
     pub note: String,
     pub machine: Machine,
     pub guard: Guard,
@@ -109,6 +111,7 @@ impl App {
             at: 0,
             top: 0,
             open: None,
+            help: false,
             note: String::new(),
             machine: Machine::default(),
             guard: Guard::default(),
@@ -122,8 +125,8 @@ impl App {
         }
     }
 
-    fn still(&self) -> bool {
-        !self.chosen.is_empty() || self.open.is_some() || self.touched.is_some_and(|t| t.elapsed() < STILL)
+    pub fn still(&self) -> bool {
+        !self.chosen.is_empty() || self.open.is_some() || self.help || self.touched.is_some_and(|t| t.elapsed() < STILL)
     }
 
     /// A new look. While the person chooses, each row keeps its place, new ones come below, and one that has ended stays and says so.
@@ -223,7 +226,7 @@ impl App {
 
     fn has(&self, r: &Row) -> bool {
         let f = self.find.to_lowercase();
-        f.is_empty() || [r.name.as_str(), &r.session, &r.piece, r.kind.word()].iter().any(|s| s.to_lowercase().contains(&f))
+        f.is_empty() || r.key.0.to_string() == f || [r.name.as_str(), &r.session, &r.piece, r.kind.word()].iter().any(|s| s.to_lowercase().contains(&f))
     }
 
     fn search(&mut self) {
@@ -243,10 +246,17 @@ impl App {
         (self.at, self.top) = (0, 0);
     }
 
-    fn next_col(&mut self, by: isize) {
+    fn sort_down(&mut self, col: Col) {
+        self.sort(col);
+        if !self.down {
+            self.sort(col);
+        }
+    }
+
+    fn next_col(&mut self) {
         let all: Vec<Col> = draw::columns(self.size.0).into_iter().map(|c| c.0).collect();
-        let now = all.iter().position(|c| *c == self.col).unwrap_or(0) as isize;
-        self.sort(all[(now + by).rem_euclid(all.len() as isize) as usize]);
+        let now = all.iter().position(|c| *c == self.col).unwrap_or(0);
+        self.sort(all[(now + 1) % all.len()]);
     }
 
     /// Whether the row under the cursor could be chosen or let go.
@@ -283,8 +293,11 @@ impl App {
     }
 
     fn act(&mut self, p: Press) {
-        if self.open.take().is_some() {
-            return; // any key closes what it is, and does only that
+        if p == Press::Quit {
+            return self.quit = true;
+        }
+        if self.open.take().is_some() | std::mem::take(&mut self.help) {
+            return; // any key closes a box, and does only that
         }
         if self.finding {
             match p {
@@ -311,8 +324,10 @@ impl App {
             Press::End | Press::Char('G') => self.at = usize::MAX - 1,
             Press::Wheel(true) => self.at = self.at.saturating_sub(3),
             Press::Wheel(false) => self.at += 3,
-            Press::Left => self.next_col(-1),
-            Press::Right | Press::Char('s') => self.next_col(1),
+            Press::Char('s') => self.next_col(),
+            Press::Char('P') => self.sort_down(Col::Cores),
+            Press::Char('M') => self.sort_down(Col::Memory),
+            Press::Char('?') => self.help = true,
             Press::Char('r') => self.sort(self.col),
             Press::Char('/') => self.finding = true,
             Press::Char('t') => {
@@ -326,7 +341,7 @@ impl App {
             Press::Enter => self.open = self.shown().get(self.at).map(|i| self.rows[*i].key),
             Press::Escape if !self.chosen.is_empty() => self.chosen.clear(),
             Press::Escape if !self.find.is_empty() => self.find.clear(),
-            Press::Escape => self.quit = true,
+            Press::Escape => self.note = "q closes phtop.".into(),
             Press::Click(x, y) => {
                 let head = draw::head(self.size.1);
                 if y + 1 == head {
@@ -427,6 +442,20 @@ mod tests {
         a.at = 1;
         a.update(some([1, 3, 2]));
         assert_eq!((names(&a), a.at), (vec!["b", "c", "a"], 0));
+    }
+
+    #[test]
+    fn ctrl_c_closes_it_also_in_a_search_and_escape_never_does() {
+        let mut a = app(some([3, 2, 1]));
+        "/3".chars().for_each(|c| a.press(Press::Char(c)));
+        assert_eq!(names(&a), ["b"]); // by its number
+        a.press(Press::Escape);
+        a.press(Press::Escape);
+        assert!(!a.quit && a.note.contains("q closes"));
+        "/q".chars().for_each(|c| a.press(Press::Char(c)));
+        assert!(!a.quit);
+        a.press(Press::Quit);
+        assert!(a.quit);
     }
 
     #[test]

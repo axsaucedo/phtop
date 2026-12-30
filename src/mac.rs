@@ -25,6 +25,7 @@ pub struct Proc {
     /// Microseconds since 1970, 0 for a program of somebody else: macOS doesn't say it there.
     pub start: u64,
     pub mine: bool,
+    /// By macOS, never what the program calls itself: that can be a command line. Of a program of others it has 15 letters.
     pub name: String,
     pub home: Home,
     /// Seconds of the processor, with the children that it has waited for.
@@ -49,7 +50,6 @@ pub struct Said {
     pub age: u64,
     pub cpu: f64,
     pub mem: u64,
-    pub name: Option<String>,
 }
 
 #[derive(Default)]
@@ -183,7 +183,7 @@ impl Looks {
                 before.insert(p.key(), Before { cpu: p.cpu, disk, ppid: p.ppid });
             } else if let Some(b) = info::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO) {
                 (p.ppid, p.pgid) = (b.pbsi_ppid as i32, b.pbsi_pgid as i32);
-                p.name = word.and_then(|w| w.name.clone()).unwrap_or_else(|| text(&b.pbsi_comm));
+                p.name = text(&b.pbsi_comm);
                 if let Some(w) = word {
                     (p.age, p.mem) = (w.age + said_at.map_or(0, |a| a.elapsed().as_secs()), w.mem);
                     p.cores = self.others.get(&pid).map_or(0.0, |o| o.1);
@@ -222,16 +222,12 @@ impl Looks {
     }
 }
 
-/// What ps says is the program's own word, and can be a command line or an option with a password. So it counts only for programs of
-/// others, of which macOS gives 15 letters, and only if it is 1 plain word.
-pub fn named(said: &str) -> Option<String> {
-    let plain = !said.contains(|c: char| c.is_whitespace() || c.is_control() || c == '=');
-    let name: String = said.rsplit('/').next().unwrap_or_default().chars().take(32).collect();
-    (plain && !name.is_empty()).then_some(name)
-}
-
 #[derive(Default, Clone)]
 pub struct Machine {
+    /// How many cores were in use since the last look, and how many there are.
+    pub busy: f64,
+    pub cores: f64,
+    ticks: [u32; 4],
     pub load: f64,
     pub used: f64,
     pub memory: f64,
@@ -250,39 +246,34 @@ fn sysctl<T>(name: &CStr) -> Option<T> {
 }
 
 /// In GB. The memory is what the Activity Monitor calls used: of programs, wired and compressed.
-pub fn machine() -> Machine {
+pub fn machine(before: &Machine) -> Machine {
     const GB: f64 = 1073741824.0;
     let swap = sysctl::<libc::xsw_usage>(c"vm.swapusage");
     // SAFETY: plain structs, with the length that belongs to them.
     #[allow(deprecated)]
-    let (load, pages) = unsafe {
+    let (load, pages, ticks) = unsafe {
         let mut load = [0f64; 3];
         libc::getloadavg(load.as_mut_ptr(), 3);
         let (mut v, mut n): (libc::vm_statistics64, _) = (zeroed(), libc::HOST_VM_INFO64_COUNT);
         static HOST: std::sync::OnceLock<libc::mach_port_t> = std::sync::OnceLock::new();
         libc::host_statistics64(*HOST.get_or_init(|| libc::mach_host_self()), libc::HOST_VM_INFO64, (&raw mut v).cast(), &mut n);
         let pages = v.internal_page_count.saturating_sub(v.purgeable_count) as f64 + v.wire_count as f64 + v.compressor_page_count as f64;
-        (load[0], pages * libc::sysconf(libc::_SC_PAGESIZE) as f64)
+        let (mut c, mut n): (libc::host_cpu_load_info, _) = (zeroed(), libc::HOST_CPU_LOAD_INFO_COUNT);
+        libc::host_statistics64(*HOST.get_or_init(|| libc::mach_host_self()), libc::HOST_CPU_LOAD_INFO, (&raw mut c).cast(), &mut n);
+        (load[0], pages * libc::sysconf(libc::_SC_PAGESIZE) as f64, c.cpu_ticks)
     };
+    let cores = sysctl::<i32>(c"hw.logicalcpu").unwrap_or(1) as f64;
+    let new: Vec<f64> = ticks.iter().zip(before.ticks).map(|(a, b)| a.wrapping_sub(b) as f64).collect();
+    let share = 1.0 - new[libc::CPU_STATE_IDLE as usize] / new.iter().sum::<f64>().max(1.0);
     Machine {
+        busy: if before.ticks == [0; 4] { 0.0 } else { share.clamp(0.0, 1.0) * cores },
+        cores,
+        ticks,
         load,
         used: pages / GB,
         memory: sysctl::<u64>(c"hw.memsize").unwrap_or(0) as f64 / GB,
         swap: swap.map_or(0.0, |s| s.xsu_used as f64 / GB),
         swap_total: swap.map_or(0.0, |s| s.xsu_total as f64 / GB),
         pressure: sysctl::<i32>(c"kern.memorystatus_vm_pressure_level").unwrap_or(1),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_title_that_could_be_a_command_line_is_not_shown() {
-        assert_eq!(named("/usr/bin/some-tool").as_deref(), Some("some-tool"));
-        for said in ["tool --key abc", "--key=abc", "tool\tabc", ""] {
-            assert_eq!(named(said), None);
-        }
     }
 }

@@ -131,6 +131,7 @@ def check(d):
 
         s.type("/")
         s.type("harbour")
+        assert "keeps it" in s.lines[H - 1], picture()
         s.until("only what was looked for", lambda: has("builder") and s.row("two") is None)
         s.type("\x1b")
         s.type("t")
@@ -143,6 +144,9 @@ def check(d):
         s.type("\x1b[H")
         s.type("\r")
         s.until("what it is", lambda: "╭" in picture() and "It has run for" in picture())
+        s.type("\x1b")
+        s.type("?")
+        s.until("the keys", lambda: "The keys" in picture())
         s.type("\x1b")
         s.end()
         return shown

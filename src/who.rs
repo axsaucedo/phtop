@@ -20,8 +20,6 @@ pub struct Guard {
     pub holds: bool,
     /// Seconds to connect, the slower of its 2 addresses.
     pub connect: Option<f64>,
-    /// When it wrote that.
-    pub at: f64,
 }
 
 /// What other programs and files say. It takes longer than a look, so a thread of its own asks every 10 seconds.
@@ -33,9 +31,10 @@ pub struct Slow {
     pub panes: HashMap<String, Pane>,
     /// The process of each agent, and its pane.
     pub agents: HashMap<i32, String>,
+    /// When each of them began.
+    began: HashMap<i32, u64>,
     /// None if ph gave no answer.
     pub ph_at: Option<Instant>,
-    pub guard: Guard,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -46,6 +45,7 @@ pub enum Kind {
     Resting,
     InHeavy,
     PastHeavy,
+    Codex,
     Detached,
     LeftOver,
     Ph,
@@ -64,6 +64,7 @@ impl Kind {
             Kind::Resting => "resting",
             Kind::InHeavy => "in ph heavy",
             Kind::PastHeavy => "past ph heavy",
+            Kind::Codex => "a Codex",
             Kind::Detached => "detached",
             Kind::LeftOver => "left over",
             Kind::Ph => "ph itself",
@@ -80,7 +81,8 @@ impl Kind {
             Kind::Agent => "An agent or a program that it started.",
             Kind::Resting => "The agent has nothing to do now.",
             Kind::InHeavy => "A run that waits its turn by ph heavy.",
-            Kind::PastHeavy => "It has used a whole core for 3 looks in a row, and not through ph heavy.",
+            Kind::PastHeavy => "It uses a whole core for some time now, and not through ph heavy.",
+            Kind::Codex => "A Codex and what it started. phtop can't tell its session yet.",
             Kind::Detached => "Its session is there, but what started it has ended.",
             Kind::LeftOver => "The session that started it has ended.",
             Kind::Ph => "ph. If it ends, all sessions end.",
@@ -171,13 +173,6 @@ fn agents(by_session: &HashMap<String, String>) -> HashMap<i32, String> {
     found
 }
 
-impl Guard {
-    /// What it said more than 3 minutes ago says nothing of now. Asked at each look, since the thread that reads it can hang in ph.
-    pub fn now(&self) -> Guard {
-        if mac::now() as f64 - self.at > 180.0 { Guard::default() } else { self.clone() }
-    }
-}
-
 /// The program of a session writes its file, so it is older. One that began later only has the number of a program that is gone.
 fn wrote(pid: i32, f: &std::fs::DirEntry) -> bool {
     let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
@@ -186,9 +181,8 @@ fn wrote(pid: i32, f: &std::fs::DirEntry) -> bool {
 
 impl Slow {
     pub fn ask(&mut self) {
-        self.guard = guard();
         let mut said = HashMap::new();
-        for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss=,comm="]).unwrap_or_default().lines() {
+        for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss="]).unwrap_or_default().lines() {
             let mut rest = line;
             let mut word = || {
                 rest = rest.trim_start();
@@ -198,8 +192,7 @@ impl Slow {
             };
             let (pid, age, cpu, rss) = (word(), word(), word(), word());
             let Ok(pid) = pid.parse() else { continue };
-            let name = mac::named(rest.trim());
-            said.insert(pid, Said { age: seconds(age) as u64, cpu: seconds(cpu), mem: rss.parse::<u64>().unwrap_or(0) * 1024, name });
+            said.insert(pid, Said { age: seconds(age) as u64, cpu: seconds(cpu), mem: rss.parse::<u64>().unwrap_or(0) * 1024 });
         }
         if !said.is_empty() {
             (self.said, self.at) = (said, Some(Instant::now()));
@@ -209,22 +202,30 @@ impl Slow {
         let word = |p: &Json, k: &str| p.get(k).str().to_string();
         self.panes = all.list().iter().map(|p| (word(p, "pane"), Pane { about: word(p, "about"), state: word(p, "state") })).collect();
         let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
-        self.agents = agents(&by_session);
+        let mut found = agents(&by_session);
+        // After /clear the agent's file has the new session before ph has it. As long as its program runs it keeps its pane.
+        for (pid, pane) in self.agents.drain().filter(|(p, pane)| self.panes.contains_key(pane) && mac::began(*p) == self.began.get(p).copied()) {
+            found.entry(pid).or_insert(pane);
+        }
+        self.began = found.keys().filter_map(|p| Some((*p, mac::began(*p)?))).collect();
+        self.agents = found;
         self.ph_at = Some(Instant::now());
     }
 }
 
-/// From the 2 files of the guard.
-fn guard() -> Guard {
+/// From the 2 files of the guard. One that is older than 3 minutes says nothing of now.
+pub fn guard() -> Guard {
     let dir = ph_dir().join("plugins-data/phtop");
     let Some(now) = read(&dir.join("now.json")) else { return Guard::default() };
+    if now.get("t").num().is_none_or(|t| mac::now() as f64 - t > 180.0) {
+        return Guard::default();
+    }
     let state = read(&dir.join("state.json")).filter(|s| !s.get("mode").str().is_empty());
     let g = state.as_ref().unwrap_or_else(|| now.get("guard"));
     Guard {
         mode: g.get("mode").str().into(),
         minutes: g.get("minutes").num().unwrap_or(0.0) as u64,
         holds: now.get("guard").get("holds") == &Json::Bool(true),
-        at: now.get("t").num().unwrap_or(0.0),
         connect: now.get("connect").list().iter().filter_map(Json::num).reduce(f64::max),
     }
 }
@@ -333,6 +334,9 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         if matches!(kind, Kind::Agent | Kind::InPh) && group.iter().any(|i| whose[*i].heavy) {
             kind = Kind::InHeavy;
         }
+        if kind == Kind::InPh && group.iter().any(|i| all[*i].name.starts_with("codex")) {
+            kind = Kind::Codex;
+        }
         let cores: f64 = group.iter().map(|i| all[*i].cores).sum::<f64>().max(0.0);
         if matches!(kind, Kind::Agent | Kind::InPh) && !is_agent {
             let looks = memory.busy.get(&key).copied().unwrap_or(0);
@@ -412,6 +416,8 @@ mod tests {
             p(71, 70, 70, "tab"),
             p(80, 1, 80, "indexer"),
             p(90, 21, 90, "ph"),
+            p(92, 10, 92, "zsh"),
+            p(93, 92, 93, "codex"),
             p(95, 10, 95, "zsh"),
             p(96, 95, 96, "ph"),
             p(97, 96, 96, "own-test"),
@@ -445,6 +451,7 @@ mod tests {
         assert_eq!(is(80), ("indexer", 1, "", Kind::Mac));
         assert_eq!(r[&30].piece, "y12");
         assert_eq!(is(90), ("ph", 1, "lantern-shop", Kind::Agent)); // such as ph wait
+        assert_eq!(is(92), ("codex", 2, "", Kind::Codex));
         assert_eq!(is(95), ("own-test", 3, "", Kind::InHeavy)); // from a shell of the person's own in ph
         assert_eq!(is(99), ("root-thing", 1, "lantern-shop", Kind::Others));
         for pid in [10, 50, 60, 80, 99] {

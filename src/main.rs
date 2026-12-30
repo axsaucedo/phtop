@@ -18,8 +18,7 @@ const SLOW: Duration = Duration::from_secs(10);
 const HELP: &str = "phtop [--below NUMBER]
 The programs of this Mac by the session of ph that started them. A new look every 2 seconds.
 --below NUMBER shows only what the program with that number started.
-Keys: j k or the arrows move, space or a click chooses, s or a click on a name sorts, r turns the order round, / finds, t shows a tree,
-enter says what it is, q closes. phtop ends no program.";
+Its keys are behind ?, and q closes it. phtop ends no program.";
 const ON: &str = "\x1b[?1049h\x1b[?25l\x1b[?1003h\x1b[?1006h\x1b[2J";
 const OFF: &str = "\x1b[?1006l\x1b[?1003l\x1b[?25h\x1b[?1049l";
 
@@ -80,7 +79,7 @@ fn wait(d: Duration) -> bool {
 fn key(b: &[u8]) -> Option<(Option<Press>, usize)> {
     let one = |p| Some((Some(p), 1));
     match *b.first()? {
-        3 | 4 => one(Press::Char('q')),
+        3 => one(Press::Quit),
         b'\r' | b'\n' => one(Press::Enter),
         8 | 127 => one(Press::Back),
         27 => {
@@ -93,10 +92,10 @@ fn key(b: &[u8]) -> Option<(Option<Press>, usize)> {
             let press = match (b[end], word) {
                 (b'A', _) => Some(Press::Up),
                 (b'B', _) => Some(Press::Down),
-                (b'C', _) => Some(Press::Right),
-                (b'D', _) => Some(Press::Left),
                 (b'H', _) | (b'~', "1" | "7") => Some(Press::Home),
                 (b'F', _) | (b'~', "4" | "8") => Some(Press::End),
+                (b'P', _) | (b'~', "11") => Some(Press::Char('?')), // F1
+                (b'~', "21") => Some(Press::Quit),                  // F10
                 (b'~', "5") => Some(Press::PageUp),
                 (b'~', "6") => Some(Press::PageDown),
                 (b'M', w) if w.starts_with('<') => {
@@ -176,6 +175,11 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
     let (mut app, mut looks, mut memory) = (App::new(), mac::Looks::default(), who::Memory::default());
     let (mut before, mut typed) = (Vec::<String>::new(), Vec::new());
     let (began, mut next, mut early) = (Instant::now(), Instant::now(), 2);
+    app.size = size();
+    app.note = "The first look takes a moment.".into();
+    print!("{}", draw::frame(&app, full).join("\r\n"));
+    let _ = std::io::stdout().flush();
+    app.note.clear();
     // The first table waits a moment for the sessions, so that it needn't change at once.
     let mut slow = hear.recv_timeout(Duration::from_millis(1500)).unwrap_or_default();
     while !app.quit && !ENDS.load(Relaxed) {
@@ -195,7 +199,7 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
                 all.retain(|p| under.contains(&p.pid) && p.pid != me && !own.contains(&p.pid));
             }
             let rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
-            (app.machine, app.guard) = (mac::machine(), slow.guard.now());
+            (app.machine, app.guard) = (mac::machine(&app.machine), who::guard());
             app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > SLOW * 4);
             app.states = slow.panes.iter().map(|(name, p)| (name.clone(), p.state.clone())).collect();
             app.update(rows);
@@ -252,6 +256,9 @@ mod tests {
     #[test]
     fn keys_and_clicks_are_read_also_when_they_come_in_halves() {
         assert_eq!(key(b"\x1b[Aj"), Some((Some(Press::Up), 3)));
+        assert_eq!(key(b"\x03"), Some((Some(Press::Quit), 1)));
+        assert_eq!(key(b"\x1b[21~"), Some((Some(Press::Quit), 5)));
+        assert_eq!(key(b"\x1bOP"), Some((Some(Press::Char('?')), 3)));
         assert_eq!(key(b"\x1bOB"), Some((Some(Press::Down), 3)));
         assert_eq!(key(b"\x1b[<0;12;5M"), Some((Some(Press::Click(11, 4)), 10)));
         assert_eq!(key(b"\x1b[<0;12;5m"), Some((None, 10)));

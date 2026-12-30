@@ -217,21 +217,23 @@ fn guard(app: &App) -> (String, Rgb) {
 fn gauges(p: &mut Page, app: &App, y: usize, bars: bool) {
     let (m, slow) = (&app.machine, app.guard.connect);
     let part = |a: f64, b: f64| if b > 0.0 { (a / b).clamp(0.0, 1.0) } else { 0.0 };
-    let w = (p.w - 1) / 4;
-    let short = w < 24;
+    let w = (p.w - 1) / 5;
+    let short = w < 20;
     let name = |long: &'static str, brief: &'static str| if short { brief } else { long };
     let net = slow.map_or("?".into(), |s| format!("{s:.2} s"));
     let all = [
-        ("Load", format!("{:.0}", m.load), "of 120".to_string(), part(m.load, 120.0), if m.load > 120.0 { AMBER } else { LEAD }),
+        ("Cores", format!("{:.1}", m.busy), format!("of {:.0}", m.cores), part(m.busy, m.cores), LEAD),
+        // Over 120 the guard wakes the phantom.
+        ("Load", format!("{:.0}", m.load), String::new(), part(m.load, 120.0), if m.load > 120.0 { AMBER } else { LEAD }),
         (name("Memory", "Mem"), format!("{:.1}", m.used), format!("of {:.0} GB", m.memory), part(m.used, m.memory), if m.pressure > 1 { AMBER } else { BLUE }),
         ("Swap", format!("{:.1}", m.swap), format!("of {:.0} GB", m.swap_total), part(m.swap, m.swap_total), BLUE),
-        (name("Connection", "Net"), net, "of 2 s".into(), part(slow.unwrap_or(0.0), 2.0), if slow.is_some_and(|s| s > 2.0) { AMBER } else { LEAD }),
+        (name("Connection", "Net"), net, String::new(), part(slow.unwrap_or(0.0), 2.0), if slow.is_some_and(|s| s > 2.0) { AMBER } else { LEAD }),
     ];
     for (i, (name, value, of, share, c)) in all.into_iter().enumerate() {
         let x = 1 + i * w;
         let at = p.put(x, y, name, Some(DIM), false);
         let at = p.put(at + 1, y, &value, (c == AMBER).then_some(AMBER), true);
-        if !short {
+        if !short && at + 1 + length(&of) < x + w {
             p.put(at + 1, y, &of, Some(DIM), false);
         }
         if bars {
@@ -312,6 +314,30 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
     if most > 0 && r.parts.len() > most {
         l.push((format!("and {} smaller ones", r.parts.len() - most), Some(DIM), false));
     }
+    boxed(p, l);
+}
+
+fn keys(p: &mut Page) {
+    let all = [
+        ("j k, arrows", "move, also PageUp, PageDown, g and G"),
+        ("space, click", "choose a program, or let it go"),
+        ("enter", "what it is"),
+        ("s, click", "sort by the next column, or by the one that you click"),
+        ("P  M  r", "sort by processor, by memory, turn the order round"),
+        ("/", "find by name, session, piece or process id"),
+        ("t", "as a tree, or as a table again"),
+        ("esc", "let go of what is chosen, then of the search"),
+        ("q, F10, ctrl+c", "close. The guard goes on"),
+    ];
+    let mut l = vec![("The keys".to_string(), None, true)];
+    l.extend(all.map(|(k, does)| (format!("{k:<15} {does}"), None, false)));
+    l.push(("The rows stay in their place for 10 seconds after a key or a move".into(), Some(DIM), false));
+    l.push(("of the mouse, and while something is chosen.".into(), Some(DIM), false));
+    boxed(p, l);
+}
+
+/// Lines in a box over the table.
+fn boxed(p: &mut Page, mut l: Vec<(String, Option<Rgb>, bool)>) {
     l.truncate(p.lines.len() - 2);
     let w = p.w.saturating_sub(4).min(76);
     let (x, y) = ((p.w - w) / 2, (p.lines.len() - l.len() - 2) / 2);
@@ -338,7 +364,7 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     if tall {
         p.put(1, 0, "The Mac", None, true);
         let all: usize = app.rows.iter().filter(|r| !r.ended).map(|r| r.n).sum();
-        p.right(w - 1, 0, &format!("{all} programs in {} rows", app.rows.len()), Some(DIM));
+        p.right(w - 1, 0, &format!("{}{all} programs in {} rows", if app.still() { "rows held   " } else { "" }, app.rows.len()), Some(DIM));
     }
     gauges(&mut p, app, if tall { 2 } else { 0 }, tall);
     let (says, c) = guard(app);
@@ -364,7 +390,7 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
         row(&mut p, app, &app.rows[*r], head + i, app.top + i == app.at);
     }
     if shown.is_empty() && !app.rows.is_empty() {
-        p.put(4, head, "nothing has that in its name, session or piece", Some(DIM), false);
+        p.put(4, head, "nothing has that in its name, session, piece or id", Some(DIM), false);
     }
     let chosen: Vec<&Row> = app.rows.iter().filter(|r| app.chosen.contains(&r.key)).collect();
     if !app.note.is_empty() {
@@ -383,13 +409,16 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     }
     let mut x = 1;
     let tree = if app.tree { "as a table" } else { "as a tree" };
-    for (key, does) in
-        [("j k", "move"), ("space", "choose"), ("s", "sort"), ("/", "find"), ("t", tree), ("q", "close"), ("enter", "what it is"), ("r", "turn round")]
-    {
+    let searching = [("enter", "keeps it"), ("esc", "clears it"), ("ctrl+c", "closes phtop")];
+    let usual = [("j k", "move"), ("space", "choose"), ("enter", "what it is"), ("q", "close"), ("?", "keys"), ("s", "sort"), ("/", "find"), ("t", tree)];
+    for (key, does) in if app.finding { &searching[..] } else { &usual[..] } {
         if x + length(key) + length(does) + 1 < w {
             x = p.put(x, h - 1, key, Some(LEAD), false);
             x = p.put(x + 1, h - 1, does, Some(DIM), false) + 2;
         }
+    }
+    if app.help {
+        keys(&mut p);
     }
     if let Some(r) = app.open.and_then(|k| app.rows.iter().find(|r| r.key == k)) {
         detail(&mut p, app, r);
@@ -433,7 +462,7 @@ mod tests {
         for (w, h) in [(20, 3), (59, 8), (60, 8), (60, 15), (83, 19), (84, 20), (103, 24), (104, 24), (140, 40), (300, 90)] {
             app.size = (w, h);
             for open in [None, Some((1, 1))] {
-                app.open = open;
+                (app.open, app.help) = (open, open.is_none() && w % 2 == 0);
                 assert_eq!(frame(&app, true).len(), h);
             }
             let c = columns(w.max(60));

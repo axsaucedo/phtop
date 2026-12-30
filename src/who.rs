@@ -34,6 +34,7 @@ pub struct Slow {
     pub agents: HashMap<i32, String>,
     /// None if ph gave no answer.
     pub ph_at: Option<Instant>,
+    pub guard: Guard,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -97,6 +98,7 @@ impl Kind {
 #[derive(Clone, Debug)]
 pub struct Row {
     pub key: Key,
+    pub ppid: i32,
     pub name: String,
     /// How many programs it is.
     pub n: usize,
@@ -169,6 +171,7 @@ fn agents(by_session: &HashMap<String, String>) -> HashMap<i32, String> {
 
 impl Slow {
     pub fn ask(&mut self) {
+        self.guard = guard();
         let mut said = HashMap::new();
         for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss=,comm="]).unwrap_or_default().lines() {
             let mut rest = line;
@@ -197,7 +200,7 @@ impl Slow {
 }
 
 /// From the 2 files of the guard. One that is older than 3 minutes says nothing of now.
-pub fn guard() -> Guard {
+fn guard() -> Guard {
     let dir = ph_dir().join("plugins-data/phtop");
     let Some(now) = read(&dir.join("now.json")) else { return Guard::default() };
     if now.get("t").num().is_none_or(|t| mac::now() as f64 - t > 180.0) {
@@ -317,7 +320,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         let one = |i: usize, kind: Kind| {
             let p = &all[i];
             let part = vec![(p.name.clone(), p.pid, p.cores.max(0.0), p.mem)];
-            Row { key: p.key(), name: p.name.clone(), n: 1, session: session.clone(), piece: piece.clone(), cores: p.cores.max(0.0), mem: p.mem, disk: p.disk, age: p.age, kind, depth: 0, parts: part, ended: false }
+            Row { key: p.key(), ppid: p.ppid, name: p.name.clone(), n: 1, session: session.clone(), piece: piece.clone(), cores: p.cores.max(0.0), mem: p.mem, disk: p.disk, age: p.age, kind, depth: 0, parts: part, ended: false }
         };
         if tree {
             // Below a program of macOS or of another user each says for itself what it is.

@@ -479,7 +479,13 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     if daemon.is_none() && (told || slow.at.is_none()) {
         found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
     }
+    let missing_phantom = slow.panes.iter().any(|(pane, info)| {
+        info.phantom && !slow.agents.iter().any(|(pid, name)| name == pane && at.get(pid).is_some_and(|a| line(&at, a).any(|q| Some(q.pid) == daemon)))
+    });
     for (p, w) in all.iter().zip(&mut found) {
+        if missing_phantom && w.owner == Owner::Pane {
+            w.owner = Owner::Unsure;
+        }
         let phantom = w.session.as_ref().and_then(|s| slow.panes.get(s)).is_some_and(|p| p.phantom);
         w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), phantom, above: above.contains(&p.pid), told, home: p.home });
     }
@@ -624,6 +630,13 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn an_unlocated_phantom_locks_unassigned_pane_work() {
+        let (all, mut slow) = mac();
+        slow.panes.insert("missing".into(), Pane { phantom: true, ..Default::default() });
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[97, 40, 70]), [false, true, true]);
     }
 
     #[test]

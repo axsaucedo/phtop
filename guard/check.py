@@ -3,7 +3,7 @@
 Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one.
 
     check.py --quick         only what needs no ph heavy"""
-import json, os, re, signal, subprocess, sys, tempfile, time
+import json, os, re, resource, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 X = tempfile.mkdtemp(prefix="guard-", dir=os.path.join(HERE, "..", "tmp") if os.path.isdir(os.path.join(HERE, "..", "tmp")) else None)
@@ -60,6 +60,26 @@ with open(calm, "w") as h:
 tells = guard.Rules()
 [guard.act(tells, minute(pressure=2, load=200)) for _ in range(2)]
 ok("it doesn't say so when somebody else's calm stands", "runs of ph heavy wait" not in heard()[-1] and "somebody else" in heard()[-1], heard())
+os.remove(calm)
+
+# What can't be written holds nobody up, and leaves nothing behind that would be taken for somebody else's
+real, guard.CALM = guard.CALM, X + "/not-there/calm"
+tells, before = guard.Rules(), len(heard())
+try:
+    [guard.act(tells, minute(pressure=2, load=200)) for _ in range(2)]
+except OSError:
+    pass
+guard.CALM = real
+ok("a calm that can't be written doesn't keep the phantom from hearing of the load", len(heard()) == before + 1)
+size = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (0, size[1]))  # as on a full disk: the file is made, and its words don't fit
+try:
+    guard.act(guard.Rules(), minute(pressure=2))
+except OSError:
+    pass
+resource.setrlimit(resource.RLIMIT_FSIZE, size)
+guard.act(guard.Rules(), minute(pressure=2))
+ok("after a full disk it can hold again", guard.ours() is True and os.listdir(HEAVY) == ["calm"], os.listdir(HEAVY))
 os.remove(calm)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:

@@ -76,24 +76,29 @@ def ours():
             return MARK in h.read()
     except FileNotFoundError:
         return None
+    except (OSError, ValueError):  # it can't be read, so it isn't ours
+        return False
 
 
 def hold(until):
-    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is."""
-    text = f"0 1 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n"
-    is_ours = ours()
-    if is_ours is None:
-        try:
-            with open(CALM, "x") as h:
-                h.write(text)
-            return True
-        except FileExistsError:
-            return False
-    if is_ours:
-        with open(CALM + ".guard", "w") as h:
-            h.write(text)
-        os.replace(CALM + ".guard", CALM)
-    return is_ours
+    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is. It gets its name when its words are
+    in it: a half one would count as somebody else's for good."""
+    if ours() is False:
+        return False
+    new = CALM + ".guard"
+    try:
+        with open(new, "w") as h:
+            h.write(f"0 1 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+        if ours():
+            os.replace(new, CALM)
+        else:
+            os.link(new, CALM)  # refuses if somebody was faster
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        if os.path.exists(new):
+            os.remove(new)
 
 
 def free():
@@ -134,10 +139,16 @@ def act(rules, r):
     did = []
     for a in rules.step(r):
         if a[0] == "hold":
-            did.append("hold" if hold(a[1]) else "somebody else's calm stays")
+            try:
+                did.append("hold" if hold(a[1]) else "somebody else's calm stays")
+            except OSError as e:  # the phantom still has to hear of the rest
+                did.append("could not hold: " + type(e).__name__)
         elif a[0] == "free":
-            free()
-            did.append("free")
+            try:
+                free()
+                did.append("free")
+            except OSError as e:  # it ends by its own time
+                did.append("could not free: " + type(e).__name__)
         else:
             r["resting"] = resting()
             if tell(words(a[1], r)):  # one that did not arrive is said again in a minute

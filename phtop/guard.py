@@ -43,7 +43,7 @@ class Rules:
         if self.held:
             if self.since is None:
                 self.since = t
-            if t - max(self.since, self.said.get("hold", 0)) >= LONG:
+            if not self.quiet and t - max(self.since, self.said.get("hold", 0)) >= LONG:
                 acts.append(("wake", "hold"))
         slow = [s for s in r.get("connect") or [] if s is not None]
         for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
@@ -108,6 +108,11 @@ def left():
     return min(ends) if ends else None
 
 
+def holds():
+    """Whether a calm of its own holds runs now. One that is over can still lie there, as after 10 blind minutes."""
+    return ours() is True and (left() or 0) > 0
+
+
 def look():
     """What stands in the place of calm: "none", one to write "anew", one of ours that still "holds", or one that "stays"."""
     is_ours, rest = ours(), left()
@@ -164,7 +169,7 @@ def words(why, r, since=None):
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. From now on 1 at a time may go, as long as macOS warns.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first hour 1 at a time may go, but no whole suite, as long as macOS warns.",
              "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
@@ -250,7 +255,7 @@ def state(s=None, new=False):
 
 
 def fresh(mode):
-    return {"mode": mode, "began": time.time(), "minutes": 0, "held": 0, "holds": [], "said": [], "own": 0.0, "last": None, "told": False}
+    return {"mode": mode, "began": time.time(), "minutes": 0, "warned": 0, "held": 0, "holds": [], "said": [], "own": 0.0, "last": None, "told": False}
 
 
 def trial(s, r):
@@ -260,7 +265,8 @@ def trial(s, r):
     if own is not None:  # it begins at 0 again in a new process
         s["own"] += own - s["last"] if s["last"] is not None and own >= s["last"] else 0
         s["last"] = own
-    if ours():
+    s["warned"] = s.get("warned", 0) + (r.get("pressure", 1) >= 2)
+    if holds():
         s["held"] += 1
         if s["holds"] and r["t"] - s["holds"][-1][1] < 90:
             s["holds"][-1][1] = r["t"]
@@ -277,7 +283,8 @@ def result(s):
     clock = lambda t: time.strftime("%H:%M", time.gmtime(t))
     return " ".join((
         f"From the guard of the Mac: its trial is over after {s['minutes']} minutes, ended by {s['why']}.",
-        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
+        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else f"macOS warned of memory in {s['warned']} minutes, but the guard could hold no run: somebody else's calm stood there, or its own couldn't be written."
+        if s["warned"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
         "It wrote to you " + ", ".join(f"at {clock(t)} ({why})" for t, why in s["said"]) + "." if s["said"] else "It wrote nothing to you.",
         f"Its cost: {100 * s['own'] / max(1, 60 * (s['minutes'] - 1)):.1f}% of 1 core and {s['mb']} MB.",
         "From now on it only records. phtop reads the record and says whether each was right."))
@@ -298,12 +305,16 @@ def main():
     import measure
     rules, held, s, day, saved = Rules(), None, state(), "", True
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
+    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
+        rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
     for n, r in enumerate(measure.minutes()):
         try:
             s = state() if saved else s  # with a full disk the file is old, and the trial has to end all the same
             may = s["mode"] in ("trial", "on")
-            if not may and ours():  # switched off while it held
-                free()
+            if not may:
+                rules = Rules()  # set on again, it knows of no old hold
+                if ours():  # switched off while it held
+                    free()
             if "error" not in r:
                 r["connect"] = connect()
                 if may:
@@ -324,7 +335,7 @@ def main():
                 pass
             s["told"] = tell(result(s))  # if it doesn't arrive it is said again in a minute
         saved = state(s)
-        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": ours() is True}
+        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds()}
         try:
             if day != time.strftime("%Y-%m-%d", time.gmtime()):
                 day = time.strftime("%Y-%m-%d", time.gmtime())

@@ -22,8 +22,14 @@ test-key: build ## the key of the plugin opens the screen, in a ph of its own
 test: ## the rules and the files, without the waits of the whole check. Under a minute
 	@mkdir -p tmp; $(PY) phtop/check.py --quick
 
-test-all: ## everything before a merge: the guard with the real ph heavy, a stand-in phantom and a folder of its own. About 4 minutes
-	@mkdir -p tmp; $(PY) phtop/check.py
+test-all: ## everything before a merge: the guard with the real ph heavy, a stand-in phantom and a folder of its own. 3 parts of up to 3 minutes, which also go by themselves
+	@$(MAKE) --no-print-directory test test-hold test-late
+
+test-hold: ## a run that waits, and what the phantom hears
+	@mkdir -p tmp; $(PY) phtop/check.py --hold
+
+test-late: ## a guard that is gone, a long hold, and one that is killed
+	@mkdir -p tmp; $(PY) phtop/check.py --late
 
 test-plugin: ## ph takes it in, starts it again after a restart and lets it go, in a ph of its own. About 3 minutes
 	@sh phtop/plugin-check.sh "$(PH_SRC)"
@@ -31,4 +37,4 @@ test-plugin: ## ph takes it in, starts it again after a restart and lets it go, 
 lint: ## what a program can see without running it: names that don't exist, faults in the shell scripts and in the Rust
 	@ruff check --quiet --no-cache --select E9,F phtop && shellcheck phtop/*.sh phtop/phtop-screen && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings && echo "lint: clean"
 
-.PHONY: help build install test-screen test-key test test-all test-plugin lint
+.PHONY: help build install test-screen test-key test test-hold test-late test-all test-plugin lint

@@ -80,7 +80,7 @@ impl Kind {
     }
     pub fn says(self) -> &'static str {
         match self {
-            Kind::Yours => "A program of yours, outside of ph.",
+            Kind::Yours => "Nothing of ph is above it. An agent may have let it go.",
             Kind::InPh => "It runs in ph, and no session of an agent started it.",
             Kind::Agent => "An agent or a program that it started.",
             Kind::Resting => "The agent has nothing to do now.",
@@ -622,6 +622,11 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn outside_describes_only_current_ancestry() {
+        assert_eq!(Kind::Yours.says(), "Nothing of ph is above it. An agent may have let it go.");
     }
 
     #[test]

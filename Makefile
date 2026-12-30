@@ -1,4 +1,4 @@
-# The guard of the Mac. `make` alone lists what there is.
+# phtop: the guard of the Mac and its screen. `make` alone lists what there is.
 .DEFAULT_GOAL := help
 PY := /usr/bin/python3 -B
 # Only for test-plugin: the folder of ph's repository, with its test tools built
@@ -6,6 +6,18 @@ PH_SRC ?= ../phactory
 
 help: ## this list
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/:.*## /: /'
+
+build: ## the screen, phtop, in target/release. About a minute the first time
+	@cargo build --release --quiet
+
+install: build ## the screen to ~/.local/bin, where the plugin and every terminal find it
+	@mkdir -p "$(HOME)/.local/bin" && install -m 755 target/release/phtop "$(HOME)/.local/bin/phtop"
+
+test-screen: build ## the rules of the screen, and the real one over programs that the check starts itself. About a minute
+	@mkdir -p tmp; cargo test --release --quiet && $(PY) phtop/screen-check.py
+
+test-key: build ## the key of the plugin opens the screen, in a ph of its own
+	@sh phtop/plugin-check.sh "$(PH_SRC)" screen.wf
 
 test: ## the rules and the files, without the waits of the whole check. Under a minute
 	@mkdir -p tmp; $(PY) phtop/check.py --quick
@@ -16,7 +28,7 @@ test-all: ## everything before a merge: the guard with the real ph heavy, a stan
 test-plugin: ## ph takes it in, starts it again after a restart and lets it go, in a ph of its own. About 3 minutes
 	@sh phtop/plugin-check.sh "$(PH_SRC)"
 
-lint: ## what a program can see without running it: names that don't exist, and faults in the shell script
-	@ruff check --quiet --no-cache --select E9,F phtop && shellcheck phtop/*.sh && echo "lint: clean"
+lint: ## what a program can see without running it: names that don't exist, faults in the shell scripts and in the Rust
+	@ruff check --quiet --no-cache --select E9,F phtop && shellcheck phtop/*.sh phtop/phtop-screen && cargo fmt --check && cargo clippy --release --all-targets --quiet -- -D warnings && echo "lint: clean"
 
-.PHONY: help test test-all test-plugin lint
+.PHONY: help build install test-screen test-key test test-all test-plugin lint

@@ -36,7 +36,15 @@ struct Page {
 fn wide(c: char) -> usize {
     match c as u32 {
         0..=0x1f | 0x7f..=0x9f | 0x300..=0x36f | 0x200b..=0x200f | 0x2028..=0x202e | 0x2060..=0x206f | 0xfe00..=0xfe0f | 0xfeff | 0xe0000..=0xe0fff => 0,
-        0x1100..=0x115f | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xff60 | 0xffe0..=0xffe6 | 0x1f300..=0x1faff | 0x20000..=0x3fffd => 2,
+        0x1100..=0x115f
+        | 0x2e80..=0xa4cf
+        | 0xac00..=0xd7a3
+        | 0xf900..=0xfaff
+        | 0xfe30..=0xfe6f
+        | 0xff00..=0xff60
+        | 0xffe0..=0xffe6
+        | 0x1f300..=0x1faff
+        | 0x20000..=0x3fffd => 2,
         _ => 1,
     }
 }
@@ -245,7 +253,13 @@ fn row(p: &mut Page, app: &App, r: &Row, y: usize, at: bool) {
     if at {
         p.put(0, y, "▌", Some(LEAD), false);
     }
-    let mark = if chosen { "✓" } else if quiet { " " } else { "·" };
+    let mark = if chosen {
+        "✓"
+    } else if quiet {
+        " "
+    } else {
+        "·"
+    };
     p.put(2, y, mark, Some(if chosen { LEAD } else { DIM }), chosen);
     for (c, x, n) in columns(p.w) {
         match c {
@@ -332,7 +346,13 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     p.put(1, if tall { 4 } else { 1 }, &fit(&says, w - 2), Some(c), false);
     for (c, x, n) in columns(w) {
         let on = c == app.col;
-        let sign = if !on { "" } else if app.down { "▼" } else { "▲" };
+        let sign = if !on {
+            ""
+        } else if app.down {
+            "▼"
+        } else {
+            "▲"
+        };
         let (name, fg) = (format!("{}{sign}", title(c)), Some(if on { LEAD } else { DIM }));
         if c.number() {
             p.right(x + n + usize::from(on), head - 1, &name, fg);
@@ -363,7 +383,9 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     }
     let mut x = 1;
     let tree = if app.tree { "as a table" } else { "as a tree" };
-    for (key, does) in [("j k", "move"), ("space", "choose"), ("s", "sort"), ("/", "find"), ("t", tree), ("q", "close"), ("enter", "what it is"), ("r", "turn round")] {
+    for (key, does) in
+        [("j k", "move"), ("space", "choose"), ("s", "sort"), ("/", "find"), ("t", tree), ("q", "close"), ("enter", "what it is"), ("r", "turn round")]
+    {
         if x + length(key) + length(does) + 1 < w {
             x = p.put(x, h - 1, key, Some(LEAD), false);
             x = p.put(x + 1, h - 1, does, Some(DIM), false) + 2;

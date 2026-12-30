@@ -321,7 +321,22 @@ mod tests {
     use crate::who::Kind;
 
     fn row(pid: i32, name: &str, mem: u64, ppid: i32, kind: Kind) -> Row {
-        Row { key: (pid, 1), ppid, name: name.into(), n: 1, session: String::new(), piece: String::new(), cores: 0.0, mem, disk: 0.0, age: 0, kind, depth: 0, parts: vec![], ended: false }
+        Row {
+            key: (pid, 1),
+            ppid,
+            name: name.into(),
+            n: 1,
+            session: String::new(),
+            piece: String::new(),
+            cores: 0.0,
+            mem,
+            disk: 0.0,
+            age: 0,
+            kind,
+            depth: 0,
+            parts: vec![],
+            ended: false,
+        }
     }
     fn names(a: &App) -> Vec<&str> {
         a.shown().iter().map(|i| a.rows[*i].name.as_str()).collect()

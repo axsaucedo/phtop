@@ -1,0 +1,8 @@
+#!/bin/sh
+# Starts the built screen: the one of this folder's repository, or the one that `make install` put away.
+here=$(cd "$(dirname "$0")" && pwd)
+for p in "$here/../target/release/phtop" "$HOME/.local/bin/phtop" "$(command -v phtop)"; do
+  [ -x "$p" ] && exec "$p" "$@"
+done
+echo "phtop isn't built yet: run make install in the folder of its repository"
+exit 1

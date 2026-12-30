@@ -79,7 +79,7 @@ impl Kind {
             Kind::Agent => "An agent or a program that it started.",
             Kind::Resting => "The agent has nothing to do now.",
             Kind::InHeavy => "A run that waits its turn by ph heavy.",
-            Kind::PastHeavy => "It has used a whole core for 6 seconds, and not through ph heavy.",
+            Kind::PastHeavy => "It has used a whole core for 3 looks in a row, and not through ph heavy.",
             Kind::Detached => "Its session is there, but what started it has ended.",
             Kind::LeftOver => "The session that started it has ended.",
             Kind::Ph => "ph. If it ends, all sessions end.",
@@ -118,10 +118,10 @@ pub struct Row {
 /// What has to be kept from look to look.
 #[derive(Default)]
 pub struct Memory {
-    owners: HashMap<Key, String>,   // a program whose session ended still has a name
-    groups: HashMap<i32, String>,   // process group: a program that was let go by its parent is still in its group
-    busy: HashMap<Key, u8>,         // looks in a row with a whole core
-    folders: HashMap<Key, Kind>,    // of the programs right under ph
+    owners: HashMap<Key, String>, // a program whose session ended still has a name
+    groups: HashMap<i32, String>, // process group: a program that was let go by its parent is still in its group
+    busy: HashMap<Key, u8>,       // looks in a row with a whole core
+    folders: HashMap<Key, Kind>,  // of the programs right under ph
 }
 
 fn out(cmd: &str, args: &[&str]) -> Option<String> {
@@ -216,6 +216,9 @@ fn guard() -> Guard {
     }
 }
 
+/// A program with 1 busy thread is counted a little under a whole core.
+const BUSY: f64 = 0.9;
+
 struct Whose {
     root: Key,
     session: Option<String>,
@@ -260,7 +263,13 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             let root = below(&|q| slow.agents.contains_key(&q.pid)); // the agent itself has none below it, so it is its own
             let heavy = line(p).take_while(|q| !slow.agents.contains_key(&q.pid)).any(is_ph);
             let rests = slow.panes.get(&s).is_some_and(|p| p.state == "done" || p.state == "idle");
-            let kind = if heavy { Kind::InHeavy } else if rests && slow.agents.contains_key(&p.pid) { Kind::Resting } else { Kind::Agent };
+            let kind = if heavy {
+                Kind::InHeavy
+            } else if rests && slow.agents.contains_key(&p.pid) {
+                Kind::Resting
+            } else {
+                Kind::Agent
+            };
             Whose { root: root.key(), session: Some(s), kind, heavy }
         } else if let Some(s) = left.get(&p.pid) {
             let root = below(&|q| !left.contains_key(&q.pid));
@@ -306,7 +315,13 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         let cores: f64 = group.iter().map(|i| all[*i].cores).sum::<f64>().max(0.0);
         if kind == Kind::Agent && !is_agent {
             let looks = memory.busy.get(&key).copied().unwrap_or(0);
-            let looks = if looks >= 3 { 3 } else if cores >= 1.0 { looks + 1 } else { 0 };
+            let looks = if looks >= 3 {
+                3
+            } else if cores >= BUSY {
+                looks + 1
+            } else {
+                0
+            };
             busy.insert(key, looks);
             if looks >= 3 {
                 kind = Kind::PastHeavy;
@@ -320,7 +335,22 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         let one = |i: usize, kind: Kind| {
             let p = &all[i];
             let part = vec![(p.name.clone(), p.pid, p.cores.max(0.0), p.mem)];
-            Row { key: p.key(), ppid: p.ppid, name: p.name.clone(), n: 1, session: session.clone(), piece: piece.clone(), cores: p.cores.max(0.0), mem: p.mem, disk: p.disk, age: p.age, kind, depth: 0, parts: part, ended: false }
+            Row {
+                key: p.key(),
+                ppid: p.ppid,
+                name: p.name.clone(),
+                n: 1,
+                session: session.clone(),
+                piece: piece.clone(),
+                cores: p.cores.max(0.0),
+                mem: p.mem,
+                disk: p.disk,
+                age: p.age,
+                kind,
+                depth: 0,
+                parts: part,
+                ended: false,
+            }
         };
         if tree {
             // Below a program of macOS or of another user each says for itself what it is.
@@ -358,7 +388,14 @@ mod tests {
     fn mac() -> (Vec<Proc>, Slow) {
         let mut all = vec![p(1, 0, 1, "launchd"), p(10, 1, 10, "ph"), p(20, 10, 20, "zsh"), p(21, 20, 21, "agent")];
         all.extend([p(30, 21, 30, "zsh"), p(31, 30, 30, "ph"), p(32, 31, 30, "test-shop"), p(40, 21, 40, "server"), p(41, 40, 40, "helper")]);
-        all.extend([p(50, 10, 50, "board"), p(60, 10, 60, "sh"), p(61, 60, 60, "python3"), p(70, 1, 70, "browser"), p(71, 70, 70, "tab"), p(80, 1, 80, "indexer")]);
+        all.extend([
+            p(50, 10, 50, "board"),
+            p(60, 10, 60, "sh"),
+            p(61, 60, 60, "python3"),
+            p(70, 1, 70, "browser"),
+            p(71, 70, 70, "tab"),
+            p(80, 1, 80, "indexer"),
+        ]);
         all[9].home = Home::Floor;
         all[14].home = Home::System;
         let mut slow = Slow::default();

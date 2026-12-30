@@ -7,7 +7,7 @@ mod who;
 
 use app::{App, Press};
 use std::collections::{HashMap, HashSet};
-use std::io::{IsTerminal, Read, Write};
+use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -188,12 +188,13 @@ fn run(hear: &Receiver<who::Slow>, only: Option<i32>) {
             if let Some(s) = hear.try_iter().last() {
                 slow = s;
             }
-            let all = looks.look(&slow.said, slow.at);
-            let mut rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
+            let mut all = looks.look(&slow.said, slow.at);
             if let Some(top) = only {
-                let under = below(&all, top);
-                rows.retain(|r| under.contains(&r.key.0) && r.key.0 != std::process::id() as i32);
+                let (under, me) = (below(&all, top), std::process::id() as i32);
+                let own = below(&all, me);
+                all.retain(|p| under.contains(&p.pid) && p.pid != me && !own.contains(&p.pid));
             }
+            let rows = who::rows(&all, &slow, &mut memory, app.tree, &mac::folder);
             (app.machine, app.guard) = (mac::machine(), slow.guard.clone());
             app.ph_silent = slow.ph_at.map_or(began.elapsed() > SLOW, |t| t.elapsed() > SLOW * 4);
             app.states = slow.panes.iter().map(|(name, p)| (name.clone(), p.state.clone())).collect();

@@ -12,6 +12,8 @@ struct Target {
     agent: &'static str,
     inside: bool,
     others: &'static str,
+    /// What else is in its row, only to be said: it changes all the time, and that is no other program.
+    more: usize,
 }
 
 impl Target {
@@ -31,7 +33,13 @@ impl Target {
                 Kind::Yours => "an agent may have let it go",
                 _ => "",
             },
+            more: r.n.saturating_sub(1),
         })
+    }
+
+    /// Still the program that the question named, in all that it said of it.
+    fn is(&self, named: &Target) -> bool {
+        Target { more: named.more, ..self.clone() } == *named
     }
 
     fn label(&self) -> String {
@@ -61,7 +69,11 @@ impl Target {
 fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<String>, &'static str> {
     let mut lines = vec![if force { "Force the survivors to end (SIGKILL)?" } else { "End the chosen programs (SIGTERM)?" }.into()];
     for t in targets {
-        lines.push(t.label());
+        lines.push(match t.more {
+            0 => t.label(),
+            1 => format!("{}  1 more program in this row", t.label()),
+            n => format!("{}  {n} more programs in this row", t.label()),
+        });
         let warning = t.warning();
         if !warning.is_empty() {
             lines.push(warning);
@@ -94,7 +106,7 @@ fn deliver(
     send: impl FnOnce(i32, i32) -> bool,
 ) -> bool {
     let (pid, start) = t.key;
-    pid > 1 && pid != std::process::id() as i32 && start != 0 && fresh().as_ref() == Some(t) && began(pid) == Some(start) && send(pid, signal)
+    pid > 1 && pid != std::process::id() as i32 && start != 0 && fresh().is_some_and(|f| f.is(t)) && began(pid) == Some(start) && send(pid, signal)
 }
 
 type Batch = (Instant, Vec<(Target, bool)>);
@@ -215,7 +227,7 @@ impl Ending {
 mod tests {
     use super::*;
     fn target() -> Target {
-        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, others: "" }
+        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, others: "", more: 0 }
     }
 
     #[test]
@@ -266,6 +278,12 @@ mod tests {
     }
 
     #[test]
+    fn another_number_of_programs_in_the_row_is_still_the_same_program() {
+        let t = target();
+        assert!(deliver(&t, libc::SIGTERM, || Some(Target { more: 5, ..t.clone() }), |_| Some(t.key.1), |_, _| true));
+    }
+
+    #[test]
     fn question_fits_every_target_and_keeps_text_in_its_field() {
         let t = Target {
             name: "Yes\r\n\x1b[2J".into(),
@@ -281,6 +299,9 @@ mod tests {
         assert_eq!(l[2], "an agent at work, an agent runs in this row, others may still use it");
         assert_eq!(l[3], l[1]);
         assert!(screen(l, "0248").contains("Type 0248"));
+        for (more, says) in [(1, "XXX~  1 more program in this row"), (12, "XXX~  12 more programs in this row")] {
+            assert!(lines(&[Target { more, ..t.clone() }], (110, 10), false).unwrap()[1].ends_with(says));
+        }
         assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());
     }
@@ -290,6 +311,7 @@ mod tests {
         let p = mac::Proc { pid: 325, start: 17, mine: true, name: "fixture".into(), ..Default::default() };
         let mut r = who::rows(&[p], &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new()).remove(0);
         r.lock = None;
+        assert_eq!(Target::from(&Row { n: 4, ..r.clone() }).unwrap().more, 3);
         for (agent, kind, says) in [
             (true, Kind::Agent, "an agent at work"),
             (true, Kind::Codex, "an agent at work"),

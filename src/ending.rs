@@ -54,7 +54,8 @@ impl Target {
             }
             out
         }
-        format!("{}  {}  session {}", self.key.0, short(&self.name), short(&self.session))
+        // No space stays in a name, or it could look like the field of the session.
+        format!("{}  {}  session {}", self.key.0, short(&self.name).replace(' ', "_"), short(&self.session))
     }
 
     fn warning(&self) -> String {
@@ -298,6 +299,8 @@ mod tests {
         assert_eq!(l[1], "325  Yes[2J  session XXXXXXXXXXXXXX~");
         assert_eq!(l[2], "an agent at work, an agent runs in this row, others may still use it");
         assert_eq!(l[3], l[1]);
+        let named = Target { name: "x  session y".into(), ..target() };
+        assert_eq!(named.label(), "325  x__session_y  session sample");
         assert!(screen(l, "0248").contains("Type 0248"));
         for (more, says) in [(1, "XXX~  1 more program in this row"), (12, "XXX~  12 more programs in this row")] {
             assert!(lines(&[Target { more, ..t.clone() }], (110, 10), false).unwrap()[1].ends_with(says));

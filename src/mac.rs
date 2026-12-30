@@ -113,7 +113,7 @@ fn text(c: &[libc::c_char]) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-fn path(pid: i32) -> String {
+pub fn path(pid: i32) -> String {
     let mut b = [0u8; 4096];
     // SAFETY: the buffer is as long as is said.
     let n = unsafe { libc::proc_pidpath(pid, b.as_mut_ptr().cast(), b.len() as u32) };

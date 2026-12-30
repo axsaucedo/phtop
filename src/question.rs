@@ -34,18 +34,37 @@ fn base64(bytes: &[u8]) -> String {
     out
 }
 
+fn foreground(me: i32, session: i32, input: i32, output: i32) -> bool {
+    me == session && me == input && me == output
+}
+
 pub fn pane() -> Result<String> {
     let me = std::process::id() as i32;
     // ph starts the pane program as the session leader on its own controlling tty.
-    if unsafe { libc::getsid(0) != me || libc::tcgetpgrp(0) != me || libc::tcgetpgrp(1) != me } {
+    if !unsafe { foreground(me, libc::getsid(0), libc::tcgetpgrp(0), libc::tcgetpgrp(1)) } {
         return Err(OUTSIDE);
     }
+    ph_binary()?;
     std::env::var("PH_PANE").ok().filter(|s| !s.is_empty()).ok_or(OUTSIDE)
+}
+
+fn ph_binary() -> Result<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let parent = std::path::PathBuf::from(crate::mac::path(unsafe { libc::getppid() }));
+    if !matches!(parent.file_name().and_then(|s| s.to_str()), Some("ph" | "ph-dev")) {
+        return Err(OUTSIDE);
+    }
+    let bin = std::env::var_os("PH_BIN").map_or_else(|| parent.clone(), Into::into);
+    let stat = |p| std::fs::metadata(p).map(|m| (m.dev(), m.ino())).map_err(|_| OUTSIDE);
+    if !bin.is_absolute() || stat(&bin)? != stat(&parent)? {
+        return Err(OUTSIDE);
+    }
+    Ok(bin)
 }
 
 // Drain the pipe concurrently: a large listing must not fill it while the child waits to exit.
 pub fn listing(until: Instant) -> Result<Json> {
-    let bin = std::env::var_os("PH_BIN").filter(|s| !s.is_empty()).ok_or(OUTSIDE)?;
+    let bin = ph_binary()?;
     let mut child = Command::new(bin).args(["ls", "--json"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(Stdio::piped()).spawn().map_err(|_| NO_BLOCK)?;
     let mut pipe = child.stdout.take().ok_or(NO_BLOCK)?;
     let (send, recv) = std::sync::mpsc::channel();
@@ -247,5 +266,12 @@ mod tests {
             panic!("fixture");
         });
         assert_eq!(CLEARS.load(Relaxed), 2);
+    }
+    #[test]
+    fn only_the_session_leader_in_front_of_both_terminal_fds_can_ask() {
+        assert!(foreground(3, 3, 3, 3));
+        for (session, input, output) in [(2, 3, 3), (3, 2, 3), (3, 3, 2), (3, -1, -1)] {
+            assert!(!foreground(3, session, input, output));
+        }
     }
 }

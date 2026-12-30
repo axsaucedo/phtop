@@ -59,11 +59,14 @@ struct Before {
     ppid: i32,
 }
 
+/// Which file a program runs, by the mark that its maker's tools put into it. Zeros for a program of somebody else.
+type Exe = [u8; 16];
+
 #[derive(Default)]
 pub struct Looks {
     before: HashMap<Key, Before>,
     at: Option<Instant>,
-    homes: HashMap<Key, Home>,
+    homes: HashMap<Key, (Exe, Home)>,
     others: HashMap<i32, (f64, f64)>, // processor time and cores, from one ps to the next
     said_at: Option<Instant>,
 }
@@ -118,6 +121,12 @@ fn home(path: &str) -> Home {
     }
 }
 
+/// A program can become another one and keep its number and its start, as the Floor does, which begins as a script. Then its path is
+/// asked again.
+fn home_of(known: Option<&(Exe, Home)>, exe: Exe, path: impl Fn() -> String) -> Home {
+    known.filter(|k| k.0 == exe).map_or_else(|| home(&path()), |k| k.1)
+}
+
 /// The folder that it works in. It is only compared, never kept.
 pub fn folder(pid: i32) -> String {
     let v: Option<libc::proc_vnodepathinfo> = info(pid, libc::PROC_PIDVNODEPATHINFO);
@@ -162,10 +171,10 @@ impl Looks {
         let (mut all, mut before, mut homes) = (Vec::new(), HashMap::new(), HashMap::new());
         for pid in pids() {
             let word = said.get(&pid);
-            let mut p = Proc { pid, ..Default::default() };
+            let (mut p, mut exe) = (Proc { pid, ..Default::default() }, Exe::default());
             if let Some(b) = info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) {
                 let Some(u) = usage(pid) else { continue }; // it has ended, and nobody has waited for it yet
-                p.mine = true;
+                (p.mine, exe) = (true, u.ri_uuid);
                 (p.ppid, p.pgid, p.start) = (b.pbi_ppid as i32, b.pbi_pgid as i32, b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec);
                 p.age = clock.saturating_sub(b.pbi_start_tvsec);
                 p.cpu = (u.ri_user_time + u.ri_system_time + u.ri_child_user_time + u.ri_child_system_time) as f64 * tick;
@@ -191,8 +200,8 @@ impl Looks {
             } else {
                 continue;
             }
-            p.home = self.homes.get(&p.key()).copied().unwrap_or_else(|| home(&path(pid)));
-            homes.insert(p.key(), p.home);
+            p.home = home_of(self.homes.get(&p.key()), exe, || path(pid));
+            homes.insert(p.key(), (exe, p.home));
             all.push(p);
         }
         if passed > 0.0 {
@@ -275,5 +284,19 @@ pub fn machine(before: &Machine) -> Machine {
         swap: swap.map_or(0.0, |s| s.xsu_used as f64 / GB),
         swap_total: swap.map_or(0.0, |s| s.xsu_total as f64 / GB),
         pressure: sysctl::<i32>(c"kern.memorystatus_vm_pressure_level").unwrap_or(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_floor_is_seen_also_when_the_first_look_met_its_script() {
+        let script = home_of(None, [1; 16], || "/bin/sh".into());
+        assert_eq!(script, Home::Other);
+        let known = ([1; 16], script);
+        assert_eq!(home_of(Some(&known), [2; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
+        assert_eq!(home_of(Some(&known), [1; 16], || panic!("the path is asked once for each file")), Home::Other);
     }
 }

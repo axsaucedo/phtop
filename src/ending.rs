@@ -70,15 +70,12 @@ impl Target {
 fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<String>, &'static str> {
     let mut lines = vec![if force { "Force the survivors to end (SIGKILL)?" } else { "End the chosen programs (SIGTERM)?" }.into()];
     for t in targets {
-        lines.push(match t.more {
-            0 => t.label(),
-            1 => format!("{}  1 more program in this row", t.label()),
-            n => format!("{}  {n} more programs in this row", t.label()),
-        });
-        let warning = t.warning();
-        if !warning.is_empty() {
-            lines.push(warning);
-        }
+        let more = match t.more {
+            0 => String::new(),
+            1 => "1 more program in this row".into(),
+            n => format!("{n} more programs in this row"),
+        };
+        lines.extend([t.label(), more, t.warning()].into_iter().filter(|l| !l.is_empty()));
     }
     lines.push("Type 0000 to confirm. Any other key cancels.".into());
     if size.0 < 60 || lines.len() + 2 > size.1 || lines.iter().any(|l| l.len() + 4 >= size.0) {
@@ -339,8 +336,12 @@ mod tests {
         let named = Target { name: "x  session y".into(), ..target() };
         assert_eq!(named.label(), "325  x__session_y  session sample");
         assert!(screen(l, "0248").contains("Type 0248"));
-        for (more, says) in [(1, "XXX~  1 more program in this row"), (12, "XXX~  12 more programs in this row")] {
-            assert!(lines(&[Target { more, ..t.clone() }], (110, 10), false).unwrap()[1].ends_with(says));
+        // The longest of all still fits into 80 columns.
+        let long = Target { key: (99999, 17), name: "X".repeat(80), agent: "a resting agent", others: "an agent may have let it go", ..t.clone() };
+        for (more, says) in [(1, "1 more program in this row"), (1234, "1234 more programs in this row")] {
+            let l = lines(&[Target { more, ..long.clone() }], (80, 10), false).unwrap();
+            assert_eq!((l[1].as_str(), l[2].as_str()), ("99999  XXXXXXXXXXXXXX~  session XXXXXXXXXXXXXX~", says));
+            assert_eq!(l[3], long.warning());
         }
         assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());

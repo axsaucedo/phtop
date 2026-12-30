@@ -302,8 +302,10 @@ def main():
         try:
             s = state() if saved else s  # with a full disk the file is old, and the trial has to end all the same
             may = s["mode"] in ("trial", "on")
-            if not may and ours():  # switched off while it held
-                free()
+            if not may:
+                rules = Rules()  # set on again, it knows of no old hold
+                if ours():  # switched off while it held
+                    free()
             if "error" not in r:
                 r["connect"] = connect()
                 if may:

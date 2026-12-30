@@ -238,10 +238,15 @@ ok("in the 60th minute nothing may begin, after it 1 at a time", [words_of_calm(
 
 # The whole program for some made-up minutes, in a folder of its own
 def whole(data, kinds, at=0):
-    """. a quiet minute, w a warning of macOS, l a high load. What the phantom heard, and the last line of numbers."""
+    """. a quiet minute, w a warning of macOS, l a high load, o a quiet one in which it is set to on. What the phantom heard, and the last line of numbers."""
     before, now, was = len(heard()), time.time() + 60 * at, (guard.DATA, guard.connect, guard.held_gb)
     guard.DATA, guard.connect, guard.held_gb = data, lambda: [0.1, 0.1], lambda: 1.0
-    sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: (minute(t=now + 60 * i, own_seconds=0.5 * i, pressure=2 if k == "w" else 1, load=200 if k == "l" else 9) for i, k in enumerate(kinds)))
+    def made_up():
+        for i, k in enumerate(kinds):
+            if k == "o":
+                guard.state(guard.fresh("on"), new=True)
+            yield minute(t=now + 60 * i, own_seconds=0.5 * i, pressure=2 if k == "w" else 1, load=200 if k == "l" else 9)
+    sys.modules["measure"] = types.SimpleNamespace(minutes=made_up)
     try:
         guard.main()
     finally:
@@ -293,6 +298,13 @@ if hasattr(guard, "state"):
     said = whole(D, "." * 70)
     guard.state = kept_state
     ok("where its state can't be written the trial ends all the same, with 1 message", len(said) == 1, said)
+
+# Set to on after a trial that ended while it held, the guard begins with a clean slate
+said = whole(X + "/data-again", "w" * 15 + "." * 60 + "o" + "." * 3)
+ok("set on after a trial that ended in a hold, it speaks of no old hold", len(said) == 1, said[1:])
+whole(X + "/data-again-2", "w" * 15 + "." * 60 + "o" + "w")
+ok("and its first new hold lets nothing begin", guard.level() == "0 1", guard.level())
+guard.free()
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

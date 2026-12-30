@@ -341,6 +341,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     let sure = all.iter().filter(top).find(|p| above.contains(&p.pid)).or_else(|| all.iter().find(|p| Some(p.key()) == memory.daemon));
     memory.daemon = sure.map(Proc::key);
     let daemon = sure.or_else(|| all.iter().find(top)).map(|p| p.pid);
+    // With 2 of them and no agent the first one is only a guess.
+    let guess = sure.is_none() && all.iter().filter(top).count() > 1;
     for (p, s) in all.iter().zip(&mine) {
         if let Some(s) = s {
             memory.groups.insert(p.pgid, s.clone());
@@ -372,6 +374,13 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             let up: Vec<&Proc> = line(&at, p).take_while(|q| !stop(q)).collect();
             up.windows(2).any(|w| is_ph(w[1]) && w[0].pgid == w[1].pgid)
         };
+        // Something between it and `stop` runs in a pane of a ph, so of another one.
+        let inner = |stop: &dyn Fn(&Proc) -> bool| {
+            let up: Vec<&Proc> = line(&at, p).take_while(|q| !stop(q)).collect();
+            up.windows(2).any(|w| is_ph(w[1]) && w[0].pgid != w[1].pgid)
+        };
+        // A parent that isn't in the list ended just now, and what stood above it isn't known.
+        let whole = line(&at, p).last().is_some_and(|q| q.ppid <= 1);
         let other = line(&at, p).last().filter(|q| top(q) && Some(q.pid) != daemon);
         let w = if let Some(s) = session {
             let root = below(&is_agent); // the agent itself has none before it, so it is its own
@@ -381,7 +390,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 session: Some(s),
                 kind: if rests { Kind::Resting } else { Kind::Agent },
                 heavy: through(&is_agent),
-                owner: Owner::Agent,
+                owner: if inner(&is_agent) { Owner::Unsure } else { Owner::Agent },
                 lock: None,
             }
         } else if let Some(o) = other {
@@ -394,7 +403,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
                 session: Some(s.clone()),
                 kind: if there { Kind::Detached } else { Kind::LeftOver },
                 heavy: false,
-                owner: Owner::Before,
+                owner: if inner(&|_| false) { Owner::Unsure } else { Owner::Before },
                 lock: None,
             }
         } else if is_ph(p) && !(p.ppid <= 1 && heavy(p)) && (!in_ph || Some(p.ppid) == daemon) || above.contains(&p.pid) {
@@ -425,14 +434,14 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             };
             let owner = if in_ph {
                 // Without its folder it could be the guard.
-                if place.is_empty() {
+                if place.is_empty() || guess || inner(&stop) {
                     Owner::Unsure
                 } else if Some(p.ppid) == daemon {
                     Owner::PaneItself
                 } else {
                     Owner::Pane
                 }
-            } else if line(&at, p).any(is_ph) {
+            } else if !whole || line(&at, p).any(is_ph) {
                 Owner::Unsure
             } else {
                 Owner::Outside
@@ -441,6 +450,11 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         };
         found.push(w);
     }
+    // An agent in a pane that has no session here: Codex, or one whose file phtop couldn't read. All in that pane can be its.
+    let agents = ["claude", "copilot", "codex"];
+    let strange: HashSet<Key> =
+        all.iter().zip(&found).filter(|(p, w)| w.kind == Kind::InPh && agents.iter().any(|a| p.name.starts_with(a))).map(|(_, w)| w.root).collect();
+    found.iter_mut().filter(|w| strange.contains(&w.root)).for_each(|w| w.owner = Owner::Unsure);
     // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
     let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
     let told = slow.ph_at.is_some_and(|t| t.elapsed() < FRESH && mac::now().saturating_sub(t.elapsed().as_secs()) > since);
@@ -753,6 +767,24 @@ mod tests {
         let r = look(&all, &slow, new);
         assert_eq!((r[&32].kind, r[&10].kind, r[&10].n), (Kind::InHeavy, Kind::Ph, 2));
         assert_eq!(free(&all, &slow, new, &[31, 32]), [false, false]);
+    }
+
+    #[test]
+    fn in_doubt_it_is_locked() {
+        let (mut all, mut slow) = mac();
+        // An agent without a session in a pane, and what it started; a ph that an agent started, and what runs in its pane.
+        all.extend([p(100, 10, 100, "zsh"), p(101, 100, 101, "claude"), p(102, 101, 102, "server")]);
+        all.extend([p(34, 21, 34, "ph"), p(35, 34, 35, "zsh"), p(36, 35, 36, "shop")]);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[93, 101, 102, 34, 35, 36]), [false; 6]);
+        // An app whose parent isn't in the list.
+        all.iter_mut().filter(|p| p.pid == 71).for_each(|p| p.ppid = 999);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[70, 71, 97]), [true, false, true]);
+        // 2 of them, and no agent that says which one is the real ph.
+        all.splice(0..0, [p(5, 1, 5, "ph"), p(6, 5, 6, "zsh"), p(7, 6, 7, "shop")]);
+        slow.agents.clear();
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[7, 97, 70]), [false, false, true]);
+        all.drain(0..3);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[97, 70]), [true, true]);
     }
 
     #[test]

@@ -104,12 +104,11 @@ def check(folder, ph_source):
         shutil.copy(ROOT / "target/release/examples/stand-in", folder / name)
     sock = str(folder / "s")
     assert len(os.fsencode(sock)) <= 103
-    # Withhold only phtop's listing for the timeout case. ph itself keeps working.
-    lookup = folder / "lookup"
-    lookup.write_text('#!/bin/sh\nif test -e "$PH_DIR/late"; then exec /bin/sleep 4; fi\nexec "$PH_DIR/ph" "$@"\n')
-    lookup.chmod(0o700)
-    env = dict(PATH="/bin:/usr/bin", HOME=str(folder / "home"), PH_DIR=str(folder), PH_SOCK=sock,
-               PH_BIN=str(lookup), PH_TERMINAL=str(executable(os.getpid())), PH_NO_PHANTOM="1",
+    # Only phtop gets the switchable socket. The controlling CLI always uses the private daemon.
+    view_sock = folder / "v"
+    view_sock.symlink_to(sock)
+    env = dict(PATH=str(folder) + ":/bin:/usr/bin", HOME=str(folder / "home"), PH_DIR=str(folder), PH_SOCK=sock,
+               PH_BIN=str(ph), PH_TERMINAL=str(executable(os.getpid())), PH_NO_PHANTOM="1",
                PH_NOTIFY_DRY=str(folder / "notice"), PH_CAFFEINATE="/usr/bin/true", PH_DEFAULT_CMD="/bin/sh")
     Path(env["HOME"]).mkdir()
 
@@ -135,7 +134,7 @@ def check(folder, ph_source):
                     return {n for n, pid in pids.items() if executable(pid) == folder / n and
                             subprocess.run(["/bin/ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")}
 
-                cli("new", "-n", "End", str(ROOT / "target/release/phtop"), "--below", str(root))
+                cli("new", "-n", "End", "/usr/bin/env", "PH_SOCK=" + str(view_sock), str(ROOT / "target/release/phtop"), "--below", str(root))
                 with keyboard(sock) as keys:
                     until("screen", lambda: "what it is" in read())
                     keys("t")
@@ -145,6 +144,7 @@ def check(folder, ph_source):
                         # Clear the previous search while editing it, preserving earlier choices.
                         keys("/" + "\x7f" * 12 + str(pids[name]) + "\r")
                         until("single row for fixture PID", lambda: any(name in line and "·" in line for line in read().splitlines()))
+                        time.sleep(0.65)  # the selection guard waits after rows move
                         keys(" ")
                         until("selected owned fixture", lambda: any(name in line and "✓" in line for line in read().splitlines()))
 
@@ -168,11 +168,16 @@ def check(folder, ph_source):
                     assert living() == set(names)
 
                     # 6. A stalled status lookup cannot leave a usable question.
-                    (folder / "late").touch()
-                    keys("x")
-                    until("one-second refusal", lambda: "within a second" in read(), 2.5)
-                    assert state() != "blocked" and living() == set(names)
-                    (folder / "late").unlink()
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as silent:
+                        silent.bind(str(folder / "mute"))
+                        silent.listen()
+                        view_sock.unlink()
+                        view_sock.symlink_to(folder / "mute")
+                        keys("x")
+                        until("one-second refusal", lambda: "within a second" in read(), 2.5)
+                        assert state() != "blocked" and living() == set(names)
+                        view_sock.unlink()
+                        view_sock.symlink_to(sock)
 
                     # Initialize the real panel with the same stand-in as ph's own checks.
                     cli("set", "panel=exec " + shlex.quote(str(floor)) + " floor")

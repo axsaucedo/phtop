@@ -303,7 +303,8 @@ mod tests {
     fn a_program_is_looked_at_again_with_its_lock_and_never_the_one_beside_it() {
         let p = |pid, ppid, name: &str| mac::Proc { pid, ppid, pgid: 12, start: pid as u64, mine: true, name: name.into(), ..Default::default() };
         let all = [p(12, 1, "sh"), p(13, 12, "first"), p(14, 12, "second")];
-        let mut slow = who::Slow { at: Some(Instant::now()), ..Default::default() };
+        let mut slow = who::Slow::default();
+        slow.at = Some(Instant::now());
         let name = |key, all: &[mac::Proc], slow: &who::Slow, tree| again(key, all, slow, &who::Memory::default(), tree, &|_| String::new()).map(|t| t.name);
         for tree in [false, true] {
             assert_eq!(name((13, 13), &all, &slow, tree).as_deref(), Some("first"));

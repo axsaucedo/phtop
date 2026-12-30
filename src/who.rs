@@ -187,7 +187,7 @@ fn agents(by_session: &HashMap<String, String>) -> HashMap<i32, String> {
 /// The program of a session writes its file, so it is older. One that began later only has the number of a program that is gone.
 fn wrote(pid: i32, f: &std::fs::DirEntry) -> bool {
     let at = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
-    at.zip(mac::began(pid)).is_some_and(|(at, began)| began <= at.as_secs() + 1)
+    at.zip(mac::began(pid)).is_some_and(|(at, began)| began / 1_000_000 <= at.as_secs() + 1)
 }
 
 /// What `ph ls --json` says of each pane.
@@ -198,6 +198,10 @@ fn panes(all: &Json) -> HashMap<String, Pane> {
 }
 
 impl Slow {
+    fn agent(&self, p: &Proc) -> Option<&String> {
+        self.agents.get(&p.pid).filter(|_| self.began.get(&p.pid) == Some(&p.start))
+    }
+
     pub fn ask(&mut self) {
         let mut said = HashMap::new();
         for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss="]).unwrap_or_default().lines() {
@@ -223,7 +227,9 @@ impl Slow {
         let by_session = all.list().iter().filter(|p| !p.get("session").str().is_empty()).map(|p| (word(p, "session"), word(p, "pane"))).collect();
         let mut found = agents(&by_session);
         // After /clear the agent's file has the new session before ph has it. As long as its program runs it keeps its pane.
-        for (pid, pane) in self.agents.drain().filter(|(p, pane)| self.panes.contains_key(pane) && mac::began(*p) == self.began.get(p).copied()) {
+        for (pid, pane) in
+            self.agents.drain().filter(|(p, pane)| self.panes.contains_key(pane) && mac::began(*p).is_some_and(|start| Some(&start) == self.began.get(p)))
+        {
             found.entry(pid).or_insert(pane);
         }
         self.began = found.keys().filter_map(|p| Some((*p, mac::began(*p)?))).collect();
@@ -345,10 +351,10 @@ fn named_agent(p: &Proc) -> bool {
 /// Each program with its owner. `folder` says where one works.
 fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) -> String) -> Vec<Whose> {
     let at: HashMap<i32, &Proc> = all.iter().map(|p| (p.pid, p)).collect();
-    let is_agent = |p: &Proc| slow.agents.contains_key(&p.pid);
-    let mine: Vec<Option<String>> = all.iter().map(|p| line(&at, p).find_map(|q| slow.agents.get(&q.pid)).cloned()).collect();
+    let is_agent = |p: &Proc| slow.agent(p).is_some();
+    let mine: Vec<Option<String>> = all.iter().map(|p| line(&at, p).find_map(|q| slow.agent(q)).cloned()).collect();
     // What stands above an agent, such as the shell of its pane, belongs to ph: with it the session would end.
-    let above: HashSet<i32> = slow.agents.keys().filter_map(|a| at.get(a)).flat_map(|a| line(&at, a).skip(1).map(|q| q.pid)).collect();
+    let above: HashSet<i32> = slow.agents.keys().filter_map(|a| at.get(a)).filter(|a| is_agent(a)).flat_map(|a| line(&at, a).skip(1).map(|q| q.pid)).collect();
     // `ph heavy` and its run share a process group. What a ph starts in a pane has one of its own, and so has the caffeinate of ph heavy.
     let heavy = |q: &Proc| {
         let below = || all.iter().filter(|c| c.ppid == q.pid);
@@ -486,7 +492,11 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
     }
     let missing_phantom = slow.panes.iter().any(|(pane, info)| {
-        info.phantom && !slow.agents.iter().any(|(pid, name)| name == pane && at.get(pid).is_some_and(|a| line(&at, a).any(|q| Some(q.pid) == daemon)))
+        info.phantom
+            && !slow
+                .agents
+                .iter()
+                .any(|(pid, name)| name == pane && at.get(pid).filter(|a| is_agent(a)).is_some_and(|a| line(&at, a).any(|q| Some(q.pid) == daemon)))
     });
     for (p, w) in all.iter().zip(&mut found) {
         if missing_phantom && w.owner == Owner::Pane {
@@ -508,7 +518,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
     let mut rows = Vec::new();
     for (key, group) in parts {
         let Some(root) = at.get(&key.0).copied() else { continue };
-        let is_agent = slow.agents.contains_key(&key.0);
+        let is_agent = slow.agent(&all[root]).is_some();
         let mut kind = whose[root].kind;
         if matches!(kind, Kind::Agent | Kind::InPh) && group.iter().any(|i| whose[*i].heavy) {
             kind = Kind::InHeavy;
@@ -548,7 +558,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 age: p.age,
                 kind,
                 lock: whose[i].lock,
-                agent: slow.agents.contains_key(&p.pid) || named_agent(p),
+                agent: slow.agent(p).is_some() || named_agent(p),
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -621,6 +631,7 @@ mod tests {
         all[9].home = Home::Floor;
         all[14].home = Home::System;
         let mut slow = Slow::default();
+        slow.began.insert(21, 210);
         slow.agents.insert(21, "lantern-shop".into());
         slow.panes.insert("lantern-shop".into(), Pane { about: "y12".into(), state: "working".into(), phantom: false });
         slow.ph_at = Some(Instant::now());
@@ -636,6 +647,15 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn replacing_an_agent_with_the_same_number_invalidates_its_answer() {
+        let (mut all, slow) = mac();
+        let m = &mut Memory::default();
+        assert_eq!(free(&all, &slow, m, &[97]), [true]);
+        all.iter_mut().find(|p| p.pid == 21).unwrap().start += 1;
+        assert_eq!(free(&all, &slow, m, &[97]), [false]);
     }
 
     #[test]
@@ -711,6 +731,7 @@ mod tests {
         let (mut all, mut slow) = mac();
         all.retain(|p| p.pid != 10);
         assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21, 40]), [false, true, true]);
+        slow.began.insert(41, 410);
         slow.agents.insert(41, "glass-works".into()); // an agent that the server of another one started
         assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21, 40, 41]), [false, false, false, true]);
     }
@@ -826,6 +847,7 @@ mod tests {
         let (mut all, mut slow) = mac();
         let m = &mut Memory::default();
         all.extend([p(24, 10, 24, "zsh"), p(25, 24, 25, "agent")]); // another agent, which stays free as long as it isn't the phantom
+        slow.began.insert(25, 250);
         slow.agents.insert(25, "glass-works".into());
         let some = [21, 32, 40, 41, 25, 97, 70];
         assert_eq!(free(&all, &slow, m, &some), [true; 7]);

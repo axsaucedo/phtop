@@ -87,9 +87,9 @@ fn info<T>(pid: i32, what: c_int) -> Option<T> {
     }
 }
 
-/// When it began, in seconds since 1970. None if it isn't there or belongs to somebody else.
+/// When it began, in microseconds since 1970. None if it isn't there or belongs to somebody else.
 pub fn began(pid: i32) -> Option<u64> {
-    info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|b| b.pbi_start_tvsec)
+    info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO).map(|b| b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec)
 }
 
 fn usage(pid: i32) -> Option<libc::rusage_info_v4> {

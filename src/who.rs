@@ -132,6 +132,8 @@ pub struct Row {
 pub struct Memory {
     /// The ph that the sessions are in. Without an agent nothing else says which of 2 it is.
     daemon: Option<Key>,
+    answered: Option<Key>,
+    seen_agents: HashSet<Key>,
     owners: HashMap<Key, String>, // a program whose session ended still has a name
     groups: HashMap<i32, String>, // process group: a program that was let go by its parent is still in its group
     busy: HashMap<Key, u8>,       // looks in a row with a whole core
@@ -491,6 +493,12 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     if daemon.is_none() && (told || slow.at.is_none()) {
         found.iter_mut().filter(|w| w.owner != Owner::Agent).for_each(|w| w.owner = Owner::Unsure);
     }
+    let daemon_key = daemon.and_then(|d| at.get(&d)).map(|p| p.key());
+    if told {
+        memory.answered = daemon_key;
+        memory.seen_agents = all.iter().filter(|p| is_agent(p) && line(&at, p).any(|q| Some(q.pid) == daemon)).map(Proc::key).collect();
+    }
+    let stale = slow.ph_at.is_some_and(|t| t.elapsed() >= FRESH) && daemon_key.is_some() && memory.answered == daemon_key;
     let missing_phantom = slow.panes.iter().any(|(pane, info)| {
         info.phantom
             && !slow
@@ -503,6 +511,11 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             w.owner = Owner::Unsure;
         }
         let phantom = w.session.as_ref().and_then(|s| slow.panes.get(s)).is_some_and(|p| p.phantom);
+        let told = told
+            || stale
+                && w.owner == Owner::Agent
+                && line(&at, p).any(|q| Some(q.pid) == daemon)
+                && line(&at, p).find(|q| is_agent(q) || named_agent(q)).is_some_and(|q| is_agent(q) && memory.seen_agents.contains(&q.key()));
         w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), phantom, above: above.contains(&p.pid), told, home: p.home });
     }
     found
@@ -647,6 +660,18 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn a_stale_answer_only_counts_for_agents_seen_under_the_same_daemon() {
+        let (mut all, mut slow) = mac();
+        let m = &mut Memory::default();
+        free(&all, &slow, m, &[21]);
+        slow.ph_at = Instant::now().checked_sub(FRESH);
+        all.push(p(110, 21, 110, "copilot"));
+        assert_eq!(free(&all, &slow, m, &[21, 40, 97, 110]), [true, true, false, false]);
+        all[1].start += 1;
+        assert_eq!(free(&all, &slow, m, &[21, 40]), [false, false]);
     }
 
     #[test]

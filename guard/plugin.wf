@@ -10,16 +10,17 @@ termkeys T y
 expect T.screen~="guard is there"
 termkeys T Enter
 expect popup=
-# It writes its first numbers after a minute. A real look at the Mac, no made-up one.
-say S clear; until grep -q .load.: plugins-data/mac-top/now.json; do sleep 1; done; clear; echo sees the M''ac
-expect@100 S.text~="sees the Mac"
+# Whoever has the lock is the guard. After a restart of ph it is another process, and nobody started it.
+say S clear; until lsof -t plugins-data/mac-top/guard.lock > first; do sleep 0.2; done; clear; echo it ru''ns
+expect@20 S.text~="it runs"
+restart
+say S clear; until lsof -t plugins-data/mac-top/guard.lock > second; do sleep 0.2; done; clear; cmp -s first second || echo it is ba''ck
+expect@30 S.text~="it is back"
+# Its first numbers come after a minute. A real look at the Mac, no made-up one.
+say S clear; until grep -q .load.: plugins-data/mac-top/now.json; do sleep 1; done; clear; grep -c .error.: plugins-data/mac-top/now.json; echo sees the M''ac
+expect@80 S.text~="0\n" S.text~="sees the Mac"
 phrun P plugins
 expect P.out~="guard: watches the Mac" P.out~="feed: running" P.out!~="problem"
-say S clear; grep -c .error.: plugins-data/mac-top/now.json; mv plugins-data/mac-top/now.json before.json; echo mo''ved
-expect S.text~="0\n" S.text~="moved"
-restart
-say S clear; until grep -q .load.: plugins-data/mac-top/now.json; do sleep 1; done; clear; echo sees it ag''ain
-expect@100 S.text~="sees it again"
 phrun R plugins remove guard
 expect R.code=0 R.out~="guard is gone"
 # The lock is free only when no guard is left.

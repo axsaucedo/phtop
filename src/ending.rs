@@ -106,6 +106,10 @@ impl Ending {
     }
 
     pub fn finish(&mut self, app: &mut App) {
+        self.finish_with(app, mac::alive);
+    }
+
+    fn finish_with(&mut self, app: &mut App, alive: impl Fn(Key) -> Option<bool>) {
         if self.due().is_none_or(|t| Instant::now() < t) {
             return;
         }
@@ -115,7 +119,7 @@ impl Ending {
             let state = if !sent {
                 "skipped"
             } else {
-                match mac::alive(t.key) {
+                match alive(t.key) {
                     Some(true) => {
                         self.survivors.push(t.clone());
                         "stayed"
@@ -132,11 +136,7 @@ impl Ending {
         app.results = lines;
     }
 
-    pub fn ask(&mut self, app: &App, force: bool, slow: &who::Slow, memory: &who::Memory) -> Result<&'static str, &'static str> {
-        let pane = question::pane()?;
-        if self.pending.is_some() {
-            return Err("Waiting three seconds for the previous answer.");
-        }
+    fn selection(&self, app: &App, force: bool) -> Result<Vec<Target>, &'static str> {
         let targets = if force {
             self.survivors.clone()
         } else {
@@ -149,6 +149,15 @@ impl Ending {
         if targets.is_empty() {
             return Err(if force { "No survivors to force." } else { "Choose programs with space first." });
         }
+        Ok(targets)
+    }
+
+    pub fn ask(&mut self, app: &App, force: bool, slow: &who::Slow, memory: &who::Memory) -> Result<&'static str, &'static str> {
+        let pane = question::pane()?;
+        if self.pending.is_some() {
+            return Err("Waiting three seconds for the previous answer.");
+        }
+        let targets = self.selection(app, force)?;
         let lines = lines(&targets, app.size, force)?;
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "Clock unavailable.")?.as_nanos();
         let verb = if force { "Force" } else { "End" };
@@ -259,5 +268,45 @@ mod tests {
         assert!(screen(l, "0248").contains("Type 0248"));
         assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());
+    }
+    #[test]
+    fn the_question_freezes_only_free_live_rows_and_force_uses_only_survivors() {
+        let p = mac::Proc { pid: 325, start: 17, mine: true, name: "fixture".into(), ..Default::default() };
+        let mut app = App::new();
+        app.rows = who::rows(&[p], &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new());
+        app.rows[0].lock = None;
+        app.chosen.insert((325, 17));
+        let mut ending = Ending::default();
+        let picked = ending.selection(&app, false).unwrap();
+        assert_eq!(picked[0].name, "fixture");
+        app.rows[0].name = "other".into();
+        app.rows[0].ended = true;
+        assert!(ending.selection(&app, false).is_err());
+        app.rows[0].ended = false;
+        app.rows[0].lock = Some("locked");
+        assert!(ending.selection(&app, false).is_err());
+        assert!(ending.selection(&app, true).is_err());
+        ending.survivors = picked;
+        assert_eq!(ending.selection(&app, true).unwrap()[0].name, "fixture");
+    }
+
+    #[test]
+    fn only_delivered_survivors_can_be_forced_after_three_seconds() {
+        let batch = (2..=5).map(|pid| (Target { key: (pid, 10), ..target() }, pid != 5)).collect();
+        let mut ending = Ending { pending: Some((Instant::now() + Duration::from_secs(3), batch)), survivors: vec![] };
+        let mut app = App::new();
+        ending.finish_with(&mut app, |_| panic!("too soon"));
+        assert!(app.results.is_empty() && ending.survivors.is_empty());
+        ending.pending.as_mut().unwrap().0 = Instant::now();
+        ending.finish_with(&mut app, |(pid, _)| match pid {
+            2 => Some(false),
+            3 => Some(true),
+            4 => None,
+            _ => panic!("skipped"),
+        });
+        for (i, text) in ["ended  2", "stayed  3", "unknown  4", "skipped  5"].iter().enumerate() {
+            assert!(app.results[i + 1].starts_with(text));
+        }
+        assert_eq!(ending.survivors.iter().map(|t| t.key).collect::<Vec<_>>(), [(3, 10)]);
     }
 }

@@ -110,11 +110,12 @@ fn deliver(
     t: &Target,
     signal: i32,
     fresh: impl FnOnce() -> Option<Target>,
+    ends: impl FnOnce() -> bool,
     began: impl FnOnce(i32) -> Option<u64>,
     send: impl FnOnce(i32, i32) -> bool,
 ) -> bool {
     let (pid, start) = t.key;
-    pid > 1 && pid != std::process::id() as i32 && start != 0 && fresh().is_some_and(|f| f.is(t)) && began(pid) == Some(start) && send(pid, signal)
+    pid > 1 && pid != std::process::id() as i32 && start != 0 && fresh().is_some_and(|f| f.is(t)) && !ends() && began(pid) == Some(start) && send(pid, signal)
 }
 
 type Batch = (Instant, Vec<(Target, bool)>);
@@ -211,9 +212,8 @@ impl Ending {
                 &t,
                 signal,
                 fresh,
-                |pid| {
-                    if crate::ENDS.load(std::sync::atomic::Ordering::Relaxed) { None } else { mac::began(pid) }
-                },
+                || crate::ENDS.load(std::sync::atomic::Ordering::Relaxed),
+                mac::began,
                 |pid, sig| unsafe { libc::kill(pid, sig) == 0 },
             );
             result.push((t, sent));
@@ -244,6 +244,7 @@ mod tests {
                     calls.borrow_mut().push("lock");
                     Some(t.clone())
                 },
+                || false,
                 |pid| {
                     calls.borrow_mut().push("start");
                     assert_eq!(pid, t.key.0);
@@ -259,10 +260,10 @@ mod tests {
         }
         for pid in [-5, 0, 1, std::process::id() as i32] {
             t.key.0 = pid;
-            assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), |_| Some(t.key.1), |_, _| panic!("forbidden pid")));
+            assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), || false, |_| Some(t.key.1), |_, _| panic!("forbidden pid")));
         }
         t.key = (325, 0);
-        assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), |_| Some(0), |_, _| panic!("unknown start")));
+        assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), || false, |_| Some(0), |_, _| panic!("unknown start")));
     }
 
     #[test]
@@ -270,7 +271,7 @@ mod tests {
         let t = target();
         for signal in [libc::SIGTERM, libc::SIGKILL] {
             for start in [None, Some(t.key.1 + 1)] {
-                assert!(!deliver(&t, signal, || Some(t.clone()), |_| start, |_, _| panic!("replacement")));
+                assert!(!deliver(&t, signal, || Some(t.clone()), || false, |_| start, |_, _| panic!("replacement")));
             }
             let other = [
                 Target { inside: true, ..t.clone() },
@@ -281,15 +282,21 @@ mod tests {
                 Target { key: (t.key.0 + 1, t.key.1), ..t.clone() },
             ];
             for fresh in other.into_iter().map(Some).chain([None]) {
-                assert!(!deliver(&t, signal, || fresh, |_| Some(t.key.1), |_, _| panic!("changed or locked")));
+                assert!(!deliver(&t, signal, || fresh, || false, |_| Some(t.key.1), |_, _| panic!("changed or locked")));
             }
         }
     }
 
     #[test]
+    fn once_phtop_has_to_end_nothing_more_gets_a_signal() {
+        let t = target();
+        assert!(!deliver(&t, libc::SIGTERM, || Some(t.clone()), || true, |_| Some(t.key.1), |_, _| panic!("phtop ends")));
+    }
+
+    #[test]
     fn another_number_of_programs_in_the_row_is_still_the_same_program() {
         let t = target();
-        assert!(deliver(&t, libc::SIGTERM, || Some(Target { more: 5, ..t.clone() }), |_| Some(t.key.1), |_, _| true));
+        assert!(deliver(&t, libc::SIGTERM, || Some(Target { more: 5, ..t.clone() }), || false, |_| Some(t.key.1), |_, _| true));
     }
 
     #[test]

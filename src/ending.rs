@@ -143,7 +143,8 @@ impl Ending {
 
     fn selection(&self, app: &App, force: bool) -> Result<Vec<Target>, &'static str> {
         let targets = if force {
-            self.survivors.clone()
+            // By what is known of them now: once its parent has ended, a program is left over, and the question has to say so.
+            self.survivors.iter().filter_map(|t| Target::from(app.rows.iter().find(|r| r.key == t.key)?)).collect()
         } else {
             let picked: Vec<_> = app.rows.iter().filter(|r| app.chosen.contains(&r.key)).filter_map(Target::from).collect();
             if picked.len() != app.chosen.len() {
@@ -325,7 +326,12 @@ mod tests {
         assert!(ending.selection(&app, false).is_err());
         assert!(ending.selection(&app, true).is_err());
         ending.survivors = picked;
-        assert_eq!(ending.selection(&app, true).unwrap()[0].name, "fixture");
+        assert!(ending.selection(&app, true).is_err());
+        (app.rows[0].lock, app.rows[0].kind) = (None, Kind::LeftOver);
+        let force = ending.selection(&app, true).unwrap();
+        assert_eq!((force[0].name.as_str(), force[0].others), ("other", "others may still use it"));
+        app.rows.clear();
+        assert!(ending.selection(&app, true).is_err());
     }
 
     #[test]

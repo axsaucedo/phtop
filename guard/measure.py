@@ -2,7 +2,7 @@
 """Once a minute: what each ph session and the largest other programs use. Reads only, no root.
 
 It gives program names, pane names and sizes. No command line, no environment, no folder."""
-import ctypes, json, os, re, subprocess, sys, time
+import ctypes, json, os, re, subprocess, time
 
 lib = ctypes.CDLL("/usr/lib/libSystem.dylib")
 tb = (ctypes.c_uint32 * 2)()

@@ -3,7 +3,7 @@
 Nothing reaches the real phantom or the real places of ph heavy. It needs a Mac with room, since ph heavy looks at the real one.
 
     check.py --quick         only what needs no ph heavy"""
-import json, os, re, resource, signal, subprocess, sys, tempfile, time, types
+import os, resource, signal, subprocess, sys, tempfile, time, types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 X = tempfile.mkdtemp(prefix="guard-", dir=os.path.join(HERE, "..", "tmp") if os.path.isdir(os.path.join(HERE, "..", "tmp")) else None)

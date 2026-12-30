@@ -21,13 +21,13 @@ def usage(pid):
 
 def out(*a):
     try:
-        return subprocess.run(a, capture_output=True, text=True, timeout=20).stdout
+        return subprocess.run(a, capture_output=True, text=True, errors="replace", timeout=20).stdout  # ucomm can end inside a letter
     except Exception:
         return ""
 
 
 def named(pid, said):
-    """Its name of at most 32 letters, by macOS and never by the program itself, whose own word can be a command line. For programs of
+    """Its name of at most 32 letters, by macOS and never from the program's arguments, which can hold a whole command line. For programs of
     others it is ucomm of ps, which macOS keeps too, with at most 16 letters."""
     b = ctypes.create_string_buffer(64)
     if lib.proc_name(pid, b, 64) > 0:

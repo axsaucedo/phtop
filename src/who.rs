@@ -123,6 +123,8 @@ pub struct Row {
     pub agent: bool,
     /// An agent runs in another part of the row, or below it.
     pub agent_inside: bool,
+    /// A ph that stands below no other ph runs below it. It can be the window in which the sessions are shown.
+    pub window: bool,
     /// In the tree.
     pub depth: usize,
     pub parts: Vec<(String, i32, f64, u64)>,
@@ -537,6 +539,8 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
     // What stands above an agent, by whatever name: if it ends, the agent may end with it.
     let by: HashMap<i32, &Proc> = all.iter().map(|p| (p.pid, p)).collect();
     let holds: HashSet<i32> = all.iter().filter(|p| is_one(p)).flat_map(|p| line(&by, p).skip(1).map(|q| q.pid)).collect();
+    let windows = all.iter().filter(|p| is_ph(p) && !line(&by, p).skip(1).any(is_ph));
+    let windows: HashSet<i32> = windows.flat_map(|p| line(&by, p).skip(1).map(|q| q.pid)).collect();
     let mut busy = HashMap::new();
     let mut rows = Vec::new();
     for (key, group) in parts {
@@ -583,6 +587,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 lock: whose[i].lock,
                 agent: is_one(p),
                 agent_inside: holds.contains(&p.pid),
+                window: windows.contains(&p.pid),
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -1033,5 +1038,18 @@ mod ending_tests {
         let mut inside: Vec<_> = rows.iter().map(|r| (r.key.0, r.agent_inside)).collect();
         inside.sort();
         assert_eq!(inside, [(12, true), (13, true), (14, false), (15, false)]);
+    }
+
+    #[test]
+    fn a_window_of_ph_is_reported_and_what_runs_in_ph_is_not() {
+        let p = |pid, ppid, name: &str| Proc { pid, ppid, pgid: pid, start: 1, mine: true, name: name.into(), ..Default::default() };
+        // A terminal with a shell and ph in it, an app, and the daemon with an agent that waits by a ph of its own.
+        let all = [p(12, 1, "fixture"), p(13, 12, "zsh"), p(14, 13, "ph"), p(15, 1, "other"), p(20, 1, "ph"), p(21, 20, "codex"), p(22, 21, "ph")];
+        for (tree, says) in [(false, vec![12]), (true, vec![12, 13])] {
+            let rows = rows(&all, &Slow::default(), &mut Memory::default(), tree, &|_| String::new());
+            let mut windows: Vec<_> = rows.iter().filter(|r| r.window).map(|r| r.key.0).collect();
+            windows.sort();
+            assert_eq!(windows, says);
+        }
     }
 }

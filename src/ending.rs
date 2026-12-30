@@ -11,6 +11,7 @@ struct Target {
     session: String,
     agent: &'static str,
     inside: bool,
+    window: bool,
     others: &'static str,
     /// What else is in its row, only to be said: it changes all the time, and that is no other program.
     more: usize,
@@ -28,6 +29,7 @@ impl Target {
                 _ => "an agent at work",
             },
             inside: r.agent_inside,
+            window: r.window,
             others: match r.kind {
                 Kind::Detached | Kind::LeftOver => "others may still use it",
                 Kind::Yours => "an agent may have let it go",
@@ -75,7 +77,8 @@ fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<St
             1 => "1 more program in this row gets no signal".into(),
             n => format!("{n} more programs in this row get no signal"),
         };
-        lines.extend([t.label(), more, t.warning()].into_iter().filter(|l| !l.is_empty()));
+        let window = if t.window { "a window of ph runs in it and may close" } else { "" };
+        lines.extend([t.label(), more, t.warning(), window.into()].into_iter().filter(|l| !l.is_empty()));
     }
     lines.push("Type 0000 to confirm. Any other key cancels.".into());
     if size.0 < 60 || lines.len() + 2 > size.1 || lines.iter().any(|l| l.len() + 4 >= size.0) {
@@ -232,7 +235,7 @@ impl Ending {
 mod tests {
     use super::*;
     fn target() -> Target {
-        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, others: "", more: 0 }
+        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, window: false, others: "", more: 0 }
     }
 
     #[test]
@@ -279,6 +282,7 @@ mod tests {
             }
             let other = [
                 Target { inside: true, ..t.clone() },
+                Target { window: true, ..t.clone() },
                 Target { session: "other".into(), ..t.clone() },
                 Target { name: "other".into(), ..t.clone() },
                 Target { agent: "an agent at work", ..t.clone() },
@@ -346,9 +350,9 @@ mod tests {
         // The longest of all still fits into 80 columns.
         let long = Target { key: (99999, 17), name: "X".repeat(80), agent: "a resting agent", others: "an agent may have let it go", ..t.clone() };
         for (more, says) in [(1, "1 more program in this row gets no signal"), (1234, "1234 more programs in this row get no signal")] {
-            let l = lines(&[Target { more, ..long.clone() }], (80, 10), false).unwrap();
+            let l = lines(&[Target { more, window: true, ..long.clone() }], (80, 10), false).unwrap();
             assert_eq!((l[1].as_str(), l[2].as_str()), ("99999  XXXXXXXXXXXXXX~  session XXXXXXXXXXXXXX~", says));
-            assert_eq!(l[3], long.warning());
+            assert_eq!((l[3].as_str(), l[4].as_str()), (long.warning().as_str(), "a window of ph runs in it and may close"));
         }
         assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());
@@ -360,6 +364,7 @@ mod tests {
         let mut r = who::rows(&[p], &who::Slow::default(), &mut who::Memory::default(), true, &|_| String::new()).remove(0);
         r.lock = None;
         assert_eq!(Target::from(&Row { n: 4, ..r.clone() }).unwrap().more, 3);
+        assert!(Target::from(&Row { window: true, ..r.clone() }).unwrap().window);
         for (agent, kind, says) in [
             (true, Kind::Agent, "an agent at work"),
             (true, Kind::Codex, "an agent at work"),

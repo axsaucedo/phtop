@@ -387,6 +387,7 @@ mod tests {
             kind,
             agent: false,
             agent_inside: false,
+            window: false,
             lock: (kind == Kind::Ph).then_some("It is ph."),
             depth: 0,
             parts: vec![],

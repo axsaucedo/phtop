@@ -470,6 +470,7 @@ mod tests {
             lock: None,
             agent: false,
             agent_inside: false,
+            window: false,
             depth: 0,
             parts: vec![("日本".into(), 1, 0.0, 1); 30],
             ended: false,

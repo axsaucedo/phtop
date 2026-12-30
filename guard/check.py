@@ -120,6 +120,16 @@ try:
 except Exception as e:
     seen = {"error": type(e).__name__}
 ok("a real look at this Mac finds more than 5 owners", len(seen) > 5, seen.get("error", len(seen)))
+
+# The phantom rests whenever it is woken, and nobody is to close it
+fake, was = X + "/ph", guard.PH
+with open(fake, "w") as h:
+    h.write("""#!/bin/sh\necho '[{"pane":"phantom","phantom":true,"state":"idle","session":"a"},{"pane":"shop","phantom":false,"state":"done","session":"b"}]'\n""")
+os.chmod(fake, 0o755)
+guard.PH = fake
+rest = guard.resting()
+guard.PH = was
+ok("the phantom isn't among those that could be closed", rest == ["shop"], rest)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

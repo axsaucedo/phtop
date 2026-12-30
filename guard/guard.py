@@ -129,7 +129,7 @@ def tell(text):
 
 def resting():
     try:
-        return [p["pane"] for p in json.loads(subprocess.run([PH, "ls", "--json"], capture_output=True, text=True, timeout=20).stdout) if p.get("state") in ("done", "idle") and p.get("session")]
+        return [p["pane"] for p in json.loads(subprocess.run([PH, "ls", "--json"], capture_output=True, text=True, timeout=20).stdout) if p.get("state") in ("done", "idle") and p.get("session") and not p.get("phantom")]
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
 

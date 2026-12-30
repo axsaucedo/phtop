@@ -98,6 +98,13 @@ fn screen(mut lines: Vec<String>, code: &str) -> String {
     format!("{out}\r\n{edge}\x1b[?2026l")
 }
 
+/// What a number and a start are now, by these programs and what ph has just said. In a table one of them can have lost its row to
+/// another, and then it is looked at by itself.
+fn again(key: Key, all: &[mac::Proc], slow: &who::Slow, memory: &who::Memory, tree: bool, folder: &dyn Fn(i32) -> String) -> Option<Target> {
+    let row = |tree| who::rows(all, slow, &mut memory.clone(), tree, folder).into_iter().find(|r| r.key == key);
+    Target::from(&row(tree).or_else(|| row(true))?)
+}
+
 /// The only way to a signal. Between the last look at the start and the signal are microseconds in which a number could go to another program.
 fn deliver(
     t: &Target,
@@ -198,14 +205,7 @@ impl Ending {
                     return None;
                 }
                 slow.sessions(&all, asked);
-                let procs = mac::Looks::default().look(&slow.said, slow.at);
-                let mut memory = memory.clone();
-                let rows = who::rows(&procs, &slow, &mut memory, app.tree, &mac::folder);
-                if let Some(row) = rows.iter().find(|r| r.key == t.key) {
-                    return Target::from(row);
-                }
-                let parts = who::rows(&procs, &slow, &mut memory, true, &mac::folder);
-                Target::from(parts.iter().find(|r| r.key == t.key)?)
+                again(t.key, &mac::Looks::default().look(&slow.said, slow.at), &slow, memory, app.tree, &mac::folder)
             };
             let sent = deliver(
                 &t,
@@ -282,6 +282,27 @@ mod tests {
     fn another_number_of_programs_in_the_row_is_still_the_same_program() {
         let t = target();
         assert!(deliver(&t, libc::SIGTERM, || Some(Target { more: 5, ..t.clone() }), |_| Some(t.key.1), |_, _| true));
+    }
+
+    #[test]
+    fn a_program_is_looked_at_again_with_its_lock_and_never_the_one_beside_it() {
+        let p = |pid, ppid, name: &str| mac::Proc { pid, ppid, pgid: 12, start: pid as u64, mine: true, name: name.into(), ..Default::default() };
+        let all = [p(12, 1, "sh"), p(13, 12, "first"), p(14, 12, "second")];
+        let mut slow = who::Slow { at: Some(Instant::now()), ..Default::default() };
+        let name = |key, all: &[mac::Proc], slow: &who::Slow, tree| again(key, all, slow, &who::Memory::default(), tree, &|_| String::new()).map(|t| t.name);
+        for tree in [false, true] {
+            assert_eq!(name((13, 13), &all, &slow, tree).as_deref(), Some("first"));
+            // The table names only the first, and the other one is found all the same.
+            assert_eq!(name((14, 14), &all, &slow, tree).as_deref(), Some("second"));
+            // It has ended, and the row has the name of the other one. Or its number has a new program.
+            assert_eq!(name((13, 13), &[all[0].clone(), all[2].clone()], &slow, tree), None);
+            assert_eq!(name((13, 12), &all, &slow, tree), None);
+        }
+        // A new lock: ph has answered and isn't among the programs, so they could be its own.
+        slow.ph_at = Some(Instant::now());
+        for tree in [false, true] {
+            assert_eq!(name((13, 13), &all, &slow, tree), None);
+        }
     }
 
     #[test]

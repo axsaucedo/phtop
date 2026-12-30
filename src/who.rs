@@ -338,6 +338,10 @@ fn is_ph(p: &Proc) -> bool {
     p.name == "ph" || p.name == "ph-dev"
 }
 
+fn named_agent(p: &Proc) -> bool {
+    ["claude", "copilot", "codex"].iter().any(|a| p.name.starts_with(a))
+}
+
 /// Each program with its owner. `folder` says where one works.
 fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) -> String) -> Vec<Whose> {
     let at: HashMap<i32, &Proc> = all.iter().map(|p| (p.pid, p)).collect();
@@ -465,9 +469,7 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         found.push(w);
     }
     // An agent in a pane that has no session here: Codex, or one whose file phtop couldn't read. All in that pane can be its.
-    let agents = ["claude", "copilot", "codex"];
-    let strange: HashSet<Key> =
-        all.iter().zip(&found).filter(|(p, w)| w.kind == Kind::InPh && agents.iter().any(|a| p.name.starts_with(a))).map(|(_, w)| w.root).collect();
+    let strange: HashSet<Key> = all.iter().zip(&found).filter(|(p, w)| w.kind == Kind::InPh && named_agent(p)).map(|(_, w)| w.root).collect();
     found.iter_mut().filter(|w| strange.contains(&w.root)).for_each(|w| w.owner = Owner::Unsure);
     // An answer counts by when it was asked for: one from before ph began is about sessions that are gone.
     let since = daemon.and_then(|d| at.get(&d)).map_or(0, |d| d.start / 1_000_000);
@@ -534,7 +536,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 age: p.age,
                 kind,
                 lock: whose[i].lock,
-                agent: slow.agents.contains_key(&p.pid),
+                agent: slow.agents.contains_key(&p.pid) || named_agent(p),
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -622,6 +624,14 @@ mod tests {
     fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
         let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
         pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn named_agents_are_marked_without_a_session() {
+        let (mut all, slow) = mac();
+        all.push(p(110, 1, 110, "copilot"));
+        let r = look(&all, &slow, &mut Memory::default());
+        assert!(r[&110].agent && r[&93].agent);
     }
 
     #[test]

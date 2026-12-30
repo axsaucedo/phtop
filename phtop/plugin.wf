@@ -1,0 +1,30 @@
+# The guard as a plugin of ph: a person adds it with y, it runs at once and by itself again after a restart of ph, and remove ends it.
+# plugin-check.sh puts the folder of this repository in the place of @REPO@.
+ref: our own rule: the guard comes back by itself after a restart of ph
+term T 500 44
+newtab S /bin/sh
+phrun A plugins add @REPO@ phtop
+expect A.code=0 A.out~="its page is open"
+expect T.screen~="watches the Mac, holds new runs of ph heavy when memory is short, wakes the phantom" T.screen~="./run.sh" T.screen~="all the time, from the start of ph" T.screen~="add it"
+termkeys T y
+expect T.screen~="phtop is there"
+termkeys T Enter
+expect popup=
+# Whoever has the lock is the guard. After a restart of ph it is another process, and nobody started it.
+say S clear; until lsof -t plugins-data/phtop/guard.lock > first; do sleep 0.2; done; clear; echo it ru''ns
+expect@20 S.text~="it runs"
+restart
+say S clear; until lsof -t plugins-data/phtop/guard.lock > second; do sleep 0.2; done; clear; cmp -s first second || echo it is ba''ck
+expect@30 S.text~="it is back"
+# Its first numbers come after a minute. A real look at the Mac, no made-up one.
+say S clear; until grep -q .load.: plugins-data/phtop/now.json; do sleep 1; done; clear; grep -c .error.: plugins-data/phtop/now.json; echo sees the M''ac
+expect@80 S.text~="0\n" S.text~="sees the Mac"
+phrun P plugins
+expect P.out~="phtop: watches the Mac" P.out~="feed: running" P.out!~="problem"
+phrun R plugins remove phtop
+expect R.code=0 R.out~="phtop is gone"
+# The lock is free only when no guard is left.
+say S clear; until lockf -s -k -t 0 plugins-data/phtop/guard.lock echo fr''ee; do sleep 0.2; done; echo no guard le''ft; ls plugins
+expect@20 S.text~="no guard left" S.text!~="left\nphtop"
+phrun P plugins
+expect P.out!~="watches the Mac"

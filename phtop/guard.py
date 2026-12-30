@@ -2,20 +2,23 @@
 """The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory, and wakes the phantom
 when the load is out of hand, connections hang or a hold lasts an hour. It ends no program and closes no session.
 
-    guard.py                 goes on without an end
+    guard.py                 goes on without an end. The first time it is on trial: see trial()
+    guard.py --set on|off|trial    what it does from the next minute on. Off, it only records
     guard.py --play FILE     the rules on recorded minutes: what they would have done. Holds nothing, wakes nobody
 
 GUARD_DATA is the folder of its numbers, HEAVY_DIR that of ph heavy, GUARD_TELL the program that gets the words to the phantom. The
 checks set them. PH_BIN and PH_DIR come from ph, which starts the guard as the feed of a plugin."""
-import fcntl, json, os, re, socket, subprocess, sys, threading, time
+import fcntl, json, os, re, resource, socket, subprocess, sys, threading, time
 
 PH = os.environ.get("PH_BIN") or "ph"
 DIR = os.environ.get("PH_DIR") or os.path.expanduser("~/.ph")
-DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/mac-top"
+DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/phtop"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
-NEAR, LONG = 300, 3600  # with fewer seconds left a hold is written anew; after so many it is told to the phantom
+NEAR, LONG = 300, 3600  # with fewer seconds left a hold is written anew; after so many 1 run at a time may go, and the phantom hears of it
+TRIAL = {"minutes": 60, "said": 3, "held": 15}  # what ends a trial, whichever comes first
+KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
 MARK = "the guard, macOS is short of memory"
 
@@ -40,7 +43,7 @@ class Rules:
         if self.held:
             if self.since is None:
                 self.since = t
-            if t - max(self.since, self.said.get("hold", 0)) >= LONG:
+            if not self.quiet and t - max(self.since, self.said.get("hold", 0)) >= LONG:
                 acts.append(("wake", "hold"))
         slow = [s for s in r.get("connect") or [] if s is not None]
         for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
@@ -105,6 +108,11 @@ def left():
     return min(ends) if ends else None
 
 
+def holds():
+    """Whether a calm of its own holds runs now. One that is over can still lie there, as after 10 blind minutes."""
+    return ours() is True and (left() or 0) > 0
+
+
 def look():
     """What stands in the place of calm: "none", one to write "anew", one of ours that still "holds", or one that "stays"."""
     is_ours, rest = ours(), left()
@@ -115,17 +123,19 @@ def look():
     return "anew" if is_ours or rest is not None and rest <= 0 else "stays"
 
 
-def hold(until):
-    """The file calm for ph heavy: nothing begins until then. One that somebody else wrote stays as it is until its time is over. It gets its
+def hold(until, long=False):
+    """The file calm for ph heavy: nothing begins until then, or 1 run at a time in a long hold, which would stop all work. One that somebody else wrote stays as it is until its time is over. It gets its
     name when its words are in it: a half one would count as somebody else's for good."""
-    now = look()
+    now, first = look(), "120 1" if long else "0 1"
+    if now == "holds" and level() != first:
+        now = "anew"
     if now in ("stays", "holds"):
         return now == "holds"
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
-            h.write(f"0 1 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
-        if look() == "anew":
+            h.write(f"{first} 40 {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+        if now == "anew" and look() in ("anew", "holds"):
             os.replace(new, CALM)
         else:
             os.link(new, CALM)  # refuses if somebody was faster
@@ -135,6 +145,15 @@ def hold(until):
     finally:
         if os.path.exists(new):
             os.remove(new)
+
+
+def level():
+    """The first 2 words of calm: above which load nothing begins, and how many at once."""
+    try:
+        with open(CALM) as h:
+            return " ".join(h.read().split()[:2])
+    except (OSError, ValueError):
+        return ""
 
 
 def free():
@@ -150,13 +169,13 @@ def words(why, r, since=None):
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, and goes on.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first hour 1 at a time may go, but no whole suite, as long as macOS warns.",
              "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
         "From the guard of the Mac:", first,
         "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
-        {True: "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
+        {True: "The guard lets 1 new run of ph heavy go at a time." if level() == "120 1" else "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
         f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
 
 
@@ -180,7 +199,7 @@ def act(rules, r):
     for a in rules.step(r):
         if a[0] == "hold":
             try:
-                did.append("hold" if hold(a[1]) else "somebody else's calm stays")
+                did.append("hold" if hold(a[1], bool(rules.since) and r["t"] - rules.since >= LONG) else "somebody else's calm stays")
             except OSError as e:  # the phantom still has to hear of the rest
                 did.append("could not hold: " + type(e).__name__)
             if did[-1] != "hold":
@@ -210,25 +229,117 @@ def blind(rules, r):
         r.setdefault("did", []).append(("woke" if came else "could not wake") + " the phantom: blind")
 
 
+def state(s=None, new=False):
+    """What the guard may do, kept in a file so that a restart begins no new trial: "trial", "on", "off" or "over". Without a file it is
+    a new trial. One that can't be read counts as over, so that a fault makes the guard quiet and not loud. With s it writes, and says
+    whether that worked."""
+    path = DATA + "/state.json"
+    try:
+        if s is None:
+            with open(path) as h:
+                s = json.load(h)
+            if s["mode"] not in ("trial", "on", "off", "over"):
+                raise ValueError(s["mode"])
+            return s
+        if os.path.exists(path) and state()["began"] != s["began"] and not new:
+            return True  # somebody has set it anew in this minute
+        with open(path + ".new", "w") as h:
+            json.dump(s, h)
+        os.replace(path + ".new", path)
+        return True
+    except FileNotFoundError:
+        return False if s else fresh("trial")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print("the state of the guard:", type(e).__name__, file=sys.stderr, flush=True)
+        return False if s else {**fresh("over"), "told": True}
+
+
+def fresh(mode):
+    return {"mode": mode, "began": time.time(), "minutes": 0, "warned": 0, "held": 0, "holds": [], "said": [], "own": 0.0, "last": None, "told": False}
+
+
+def trial(s, r):
+    """Counts a minute of the trial. It is over after 60 minutes, 3 messages or 15 minutes of holding. Then the guard lets go and only records."""
+    s["minutes"] += 1
+    own = r.get("own_seconds")
+    if own is not None:  # it begins at 0 again in a new process
+        s["own"] += own - s["last"] if s["last"] is not None and own >= s["last"] else 0
+        s["last"] = own
+    s["warned"] = s.get("warned", 0) + (r.get("pressure", 1) >= 2)
+    if holds():
+        s["held"] += 1
+        if s["holds"] and r["t"] - s["holds"][-1][1] < 90:
+            s["holds"][-1][1] = r["t"]
+        else:
+            s["holds"].append([r["t"], r["t"]])
+    s["said"] += [[r["t"], d.split(": ")[1]] for d in r.get("did", []) if d.startswith("woke the phantom: ")]
+    why = [w for w, so in (("60 minutes", s["minutes"] >= TRIAL["minutes"]), ("3 messages", len(s["said"]) >= TRIAL["said"]), ("15 minutes of holding", s["held"] >= TRIAL["held"])) if so]
+    if why:
+        s["mode"], s["why"] = "over", why[0]
+        s["mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576)
+
+
+def result(s):
+    clock = lambda t: time.strftime("%H:%M", time.gmtime(t))
+    return " ".join((
+        f"From the guard of the Mac: its trial is over after {s['minutes']} minutes, ended by {s['why']}.",
+        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else f"macOS warned of memory in {s['warned']} minutes, but the guard could hold no run: somebody else's calm stood there, or its own couldn't be written."
+        if s["warned"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
+        "It wrote to you " + ", ".join(f"at {clock(t)} ({why})" for t, why in s["said"]) + "." if s["said"] else "It wrote nothing to you.",
+        f"Its cost: {100 * s['own'] / max(1, 60 * (s['minutes'] - 1)):.1f}% of 1 core and {s['mb']} MB.",
+        "From now on it only records. phtop reads the record and says whether each was right."))
+
+
+def clear():
+    """Its own numbers go after 14 days: only files with the name that it gives them, and none that is a link."""
+    old = time.strftime("guard-%Y-%m-%d.jsonl", time.gmtime(time.time() - KEEP * 86400))
+    for f in os.listdir(DATA):
+        if re.fullmatch(r"guard-20[0-9]{2}-[0-9]{2}-[0-9]{2}\.jsonl", f) and f < old and os.path.isfile(f"{DATA}/{f}") and not os.path.islink(f"{DATA}/{f}"):
+            os.remove(f"{DATA}/{f}")
+
+
 def main():
     os.makedirs(DATA, exist_ok=True)
     one = open(DATA + "/guard.lock", "w")
     fcntl.flock(one, fcntl.LOCK_EX)  # one guard at a time: a second one waits here until the first is gone
     import measure
-    rules, held = Rules(), None
+    rules, held, s, day, saved = Rules(), None, state(), "", True
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
+    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
+        rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
     for n, r in enumerate(measure.minutes()):
         try:
+            s = state() if saved else s  # with a full disk the file is old, and the trial has to end all the same
+            may = s["mode"] in ("trial", "on")
+            if not may:
+                rules = Rules()  # set on again, it knows of no old hold
+                if ours():  # switched off while it held
+                    free()
             if "error" not in r:
                 r["connect"] = connect()
-                r["did"] = act(rules, r)
+                if may:
+                    r["did"] = act(rules, r)
                 r["held"] = held  # the last one, if top fails
                 if n % 5 == 0:
                     r["held"] = held = held_gb()
         except Exception as e:  # one bad minute is written down, and the next one counts
             r["error"] = type(e).__name__
-        blind(rules, r)
+        if may:
+            blind(rules, r)
+        if s["mode"] == "trial":
+            trial(s, r)
+        if s["mode"] == "over" and not s["told"]:
+            try:
+                free()
+            except OSError:  # it ends by its own time
+                pass
+            s["told"] = tell(result(s))  # if it doesn't arrive it is said again in a minute
+        saved = state(s)
+        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds()}
         try:
+            if day != time.strftime("%Y-%m-%d", time.gmtime()):
+                day = time.strftime("%Y-%m-%d", time.gmtime())
+                clear()
             with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
                 h.write(json.dumps(r, separators=(",", ":")) + "\n")
             with open(DATA + "/now.json.new", "w") as h:
@@ -254,4 +365,12 @@ def play(path):
 
 
 if __name__ == "__main__":
-    play(sys.argv[2]) if sys.argv[1:2] == ["--play"] else main()
+    if sys.argv[1:2] == ["--play"]:
+        play(sys.argv[2])
+    elif sys.argv[1:2] == ["--set"] and sys.argv[2:] in (["on"], ["off"], ["trial"]):
+        os.makedirs(DATA, exist_ok=True)
+        sys.exit(not state(fresh(sys.argv[2]), new=True))
+    elif len(sys.argv) > 1:
+        sys.exit(__doc__)
+    else:
+        main()

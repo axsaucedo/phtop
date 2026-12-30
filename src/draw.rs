@@ -250,7 +250,7 @@ fn row(p: &mut Page, app: &App, r: &Row, y: usize, at: bool) {
     if chosen || at {
         p.lines[y].iter_mut().for_each(|c| c.s.bg = Some(DEEP));
     }
-    let quiet = r.kind.locked() || r.ended;
+    let quiet = r.lock.is_some() || r.ended;
     let fg = if quiet { Some(DIM) } else { (chosen || at).then_some(WHITE) };
     if at {
         p.put(0, y, "▌", Some(LEAD), false);
@@ -302,6 +302,9 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
         l.push((r.piece.clone(), Some(DIM), false));
     }
     l.push((if r.ended { "It has ended." } else { r.kind.says() }.into(), Some(colour(r.kind)), false));
+    if let Some(why) = r.lock.filter(|w| !r.ended && *w != r.kind.says()) {
+        l.push((format!("It can't be chosen. {why}"), Some(DIM), false));
+    }
     let most = p.lines.len().saturating_sub(l.len() + 4).min(10);
     if most > 0 {
         l.push((String::new(), None, false));
@@ -454,6 +457,7 @@ mod tests {
             disk: 1e12,
             age: 86399,
             kind: Kind::Others,
+            lock: None,
             depth: 0,
             parts: vec![("日本".into(), 1, 0.0, 1); 30],
             ended: false,

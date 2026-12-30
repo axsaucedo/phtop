@@ -95,8 +95,8 @@ impl Kind {
             Kind::Others => "It belongs to another user, so its size is asked only every 10 seconds.",
         }
     }
-    /// It can't be chosen.
-    pub fn locked(self) -> bool {
+    /// No program of this kind can ever be chosen.
+    fn locked(self) -> bool {
         self >= Kind::Ph
     }
 }
@@ -115,6 +115,8 @@ pub struct Row {
     pub disk: f64,
     pub age: u64,
     pub kind: Kind,
+    /// Why it can't be chosen. None only if phtop surely knows whose it is.
+    pub lock: Option<&'static str>,
     /// In the tree.
     pub depth: usize,
     pub parts: Vec<(String, i32, f64, u64)>,
@@ -243,6 +245,59 @@ struct Whose {
     session: Option<String>,
     kind: Kind,
     heavy: bool,
+    owner: Owner,
+    lock: Option<&'static str>,
+}
+
+/// Whose a program is, as far as that is sure.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Owner {
+    /// Below an agent that is known, or that agent itself.
+    Agent,
+    /// Seen below an agent before, and let go since.
+    Before,
+    /// In a pane of ph, started by its first program.
+    Pane,
+    /// The first program of a pane.
+    PaneItself,
+    /// No ph stands above it, up to launchd.
+    Outside,
+    Unsure,
+}
+
+/// What is known of a program when it is asked whether it can be chosen.
+struct Known {
+    kind: Kind,
+    owner: Owner,
+    /// It belongs to this user, so its start is known too.
+    mine: bool,
+    ph: bool,
+    /// An agent runs below it.
+    above: bool,
+    home: Home,
+}
+
+/// Why a program can't be chosen. It begins with "locked": only what is surely known gets a None, and what nobody thought of doesn't.
+fn lock(k: &Known) -> Option<&'static str> {
+    if k.kind.locked() {
+        return Some(k.kind.says());
+    }
+    if !k.mine {
+        return Some(Kind::Others.says());
+    }
+    if k.ph {
+        return Some("It is a part of ph.");
+    }
+    if k.above {
+        return Some("An agent runs below it, and would end with it.");
+    }
+    match k.owner {
+        Owner::Outside if k.home == Home::Other => None,
+        Owner::Outside => Some(Kind::Mac.says()),
+        Owner::Agent | Owner::Before | Owner::Pane => None,
+        Owner::PaneItself => Some("It is the first program of a pane, which would end with it."),
+        Owner::Unsure => Some("phtop can't tell for sure whose it is."),
+    }
 }
 
 const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "env", "ph", "timeout", "caffeinate"];
@@ -303,15 +358,36 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         let w = if let Some(s) = session {
             let root = below(&is_agent); // the agent itself has none before it, so it is its own
             let rests = is_agent(p) && slow.panes.get(&s).is_some_and(|p| p.state == "done" || p.state == "idle");
-            Whose { root: root.key(), session: Some(s), kind: if rests { Kind::Resting } else { Kind::Agent }, heavy: through(&is_agent) }
+            Whose {
+                root: root.key(),
+                session: Some(s),
+                kind: if rests { Kind::Resting } else { Kind::Agent },
+                heavy: through(&is_agent),
+                owner: Owner::Agent,
+                lock: None,
+            }
         } else if let Some(s) = left.get(&p.pid) {
             let root = below(&|q| !left.contains_key(&q.pid));
             let there = slow.agents.values().any(|n| n == s);
-            Whose { root: root.key(), session: Some(s.clone()), kind: if there { Kind::Detached } else { Kind::LeftOver }, heavy: false }
+            Whose {
+                root: root.key(),
+                session: Some(s.clone()),
+                kind: if there { Kind::Detached } else { Kind::LeftOver },
+                heavy: false,
+                owner: Owner::Before,
+                lock: None,
+            }
         } else if let Some(o) = other {
-            Whose { root: o.key(), session: None, kind: Kind::OtherPh, heavy: false }
-        } else if is_ph(p) && (!in_ph || Some(p.ppid) == daemon) || in_ph && above.contains(&p.pid) {
-            Whose { root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()), session: None, kind: Kind::Ph, heavy: false }
+            Whose { root: o.key(), session: None, kind: Kind::OtherPh, heavy: false, owner: Owner::Unsure, lock: None }
+        } else if is_ph(p) && (!in_ph || Some(p.ppid) == daemon) || above.contains(&p.pid) {
+            Whose {
+                root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()),
+                session: None,
+                kind: Kind::Ph,
+                heavy: false,
+                owner: Owner::Unsure,
+                lock: None,
+            }
         } else {
             let stop = |q: &Proc| Some(q.pid) == daemon;
             let root = below(&stop);
@@ -326,9 +402,19 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             } else {
                 Kind::Yours
             };
-            Whose { root: root.key(), session: None, kind, heavy: in_ph && through(&stop) }
+            let owner = if in_ph {
+                if Some(p.ppid) == daemon { Owner::PaneItself } else { Owner::Pane }
+            } else if line(&at, p).any(is_ph) {
+                Owner::Unsure
+            } else {
+                Owner::Outside
+            };
+            Whose { root: root.key(), session: None, kind, heavy: in_ph && through(&stop), owner, lock: None }
         };
         found.push(w);
+    }
+    for (p, w) in all.iter().zip(&mut found) {
+        w.lock = lock(&Known { kind: w.kind, owner: w.owner, mine: p.mine, ph: is_ph(p), above: above.contains(&p.pid), home: p.home });
     }
     found
 }
@@ -382,6 +468,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 disk: p.disk,
                 age: p.age,
                 kind,
+                lock: whose[i].lock,
                 depth: 0,
                 parts: part,
                 ended: false,
@@ -453,6 +540,28 @@ mod tests {
         rows(all, slow, m, false, &folder).into_iter().map(|r| (r.key.0, r)).collect()
     }
 
+    /// Each program by itself, as in the tree: whether it can be chosen.
+    fn free(all: &[Proc], slow: &Slow, m: &mut Memory, pids: &[i32]) -> Vec<bool> {
+        let r: HashMap<i32, Row> = rows(all, slow, m, true, &|_| "/x".into()).into_iter().map(|r| (r.key.0, r)).collect();
+        pids.iter().map(|p| r[p].lock.is_none()).collect()
+    }
+
+    #[test]
+    fn the_shell_of_a_pane_is_locked_and_what_it_runs_is_not() {
+        let (all, slow) = mac();
+        let m = &mut Memory::default();
+        // The person's own shell in ph, its ph heavy, and the test; the shell above an agent, the agent, and its server; an app.
+        assert_eq!(free(&all, &slow, m, &[95, 96, 97, 20, 21, 40, 70]), [false, false, true, false, true, true, true]);
+        assert_eq!(free(&all, &slow, m, &[1, 10, 50, 80, 90, 99]), [false; 6]);
+    }
+
+    #[test]
+    fn what_is_above_an_agent_is_locked_also_when_no_ph_is_found() {
+        let (mut all, slow) = mac();
+        all.retain(|p| p.pid != 10);
+        assert_eq!(free(&all, &slow, &mut Memory::default(), &[20, 21]), [false, true]);
+    }
+
     #[test]
     fn each_program_has_its_session_and_what_it_is() {
         let (all, slow) = mac();
@@ -472,7 +581,7 @@ mod tests {
         assert_eq!(is(97), ("own-test", 3, "", Kind::InHeavy)); // from a shell of the person's own in ph
         assert_eq!(is(99), ("root-thing", 1, "lantern-shop", Kind::Others));
         for pid in [10, 50, 61, 80, 99] {
-            assert!(r[&pid].kind.locked());
+            assert!(r[&pid].lock.is_some());
         }
     }
 

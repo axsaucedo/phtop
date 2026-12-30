@@ -139,7 +139,7 @@ impl App {
                 } else {
                     (r.ended, r.cores, r.disk, r.mem) = (true, 0.0, 0.0, 0);
                 }
-                if r.ended || r.kind.locked() {
+                if r.ended || r.lock.is_some() {
                     self.chosen.remove(&r.key);
                 }
             }
@@ -266,8 +266,8 @@ impl App {
             self.note = "The rows had just changed places, so nothing was chosen. Once more.".into();
         } else if r.ended {
             self.note = format!("{} has ended.", r.name);
-        } else if r.kind.locked() {
-            self.note = format!("{} can't be chosen. {}", r.name, r.kind.says());
+        } else if let Some(why) = r.lock {
+            self.note = format!("{} can't be chosen. {why}", r.name);
         } else {
             let k = r.key;
             if !self.chosen.remove(&k) {
@@ -376,6 +376,7 @@ mod tests {
             disk: 0.0,
             age: 0,
             kind,
+            lock: (kind == Kind::Ph).then_some("It is ph."),
             depth: 0,
             parts: vec![],
             ended: false,
@@ -434,7 +435,7 @@ mod tests {
         a.press(Press::Char(' '));
         let mut new = some([3, 2, 1]);
         new[0].kind = Kind::InPh; // it hasn't the word any more, and stays all the same
-        new[1].kind = Kind::Ph; // it is locked now, so it isn't chosen any more
+        new[1].lock = Some("In doubt."); // so it isn't chosen any more
         a.update(new);
         assert_eq!((names(&a), a.chosen.len(), a.at), (vec!["a", "b"], 0, 1));
         a.press(Press::Escape);

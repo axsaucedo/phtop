@@ -49,6 +49,7 @@ pub enum Kind {
     Detached,
     LeftOver,
     Ph,
+    OtherPh,
     Floor,
     Guard,
     Mac,
@@ -68,6 +69,7 @@ impl Kind {
             Kind::Detached => "detached",
             Kind::LeftOver => "left over",
             Kind::Ph => "ph itself",
+            Kind::OtherPh => "another ph",
             Kind::Floor => "the Floor",
             Kind::Guard => "the guard",
             Kind::Mac => "macOS",
@@ -86,6 +88,7 @@ impl Kind {
             Kind::Detached => "Its session is there, but what started it has ended.",
             Kind::LeftOver => "The session that started it has ended.",
             Kind::Ph => "ph. If it ends, all sessions end.",
+            Kind::OtherPh => "A second ph, for tests, with all that runs in it.",
             Kind::Floor => "The page with the cards beside the phantom.",
             Kind::Guard => "The guard of the Mac. It goes on when this screen closes.",
             Kind::Mac => "It belongs to macOS.",
@@ -121,6 +124,8 @@ pub struct Row {
 /// What has to be kept from look to look.
 #[derive(Default)]
 pub struct Memory {
+    /// The ph that the sessions are in. Without an agent nothing else says which of 2 it is.
+    daemon: Option<Key>,
     owners: HashMap<Key, String>, // a program whose session ended still has a name
     groups: HashMap<i32, String>, // process group: a program that was let go by its parent is still in its group
     busy: HashMap<Key, u8>,       // looks in a row with a whole core
@@ -260,7 +265,9 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
     let above: HashSet<i32> = slow.agents.keys().filter_map(|a| at.get(a)).flat_map(|a| line(&at, a).skip(1).map(|q| q.pid)).collect();
     // There can be a second ph, for tests. The real one is above the agents.
     let top = |p: &&Proc| is_ph(p) && p.ppid <= 1;
-    let daemon = all.iter().filter(top).find(|p| above.contains(&p.pid)).or_else(|| all.iter().find(top)).map(|p| p.pid);
+    let sure = all.iter().filter(top).find(|p| above.contains(&p.pid)).or_else(|| all.iter().find(|p| Some(p.key()) == memory.daemon));
+    memory.daemon = sure.map(Proc::key);
+    let daemon = sure.or_else(|| all.iter().find(top)).map(|p| p.pid);
     for (p, s) in all.iter().zip(&mine) {
         if let Some(s) = s {
             memory.groups.insert(p.pgid, s.clone());
@@ -287,8 +294,12 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
         // The last one before `stop`, which has all that it started in its row.
         let below = |stop: &dyn Fn(&Proc) -> bool| line(&at, p).take_while(|q| !stop(q)).last().unwrap_or(p);
         let in_ph = line(&at, p).skip(1).any(|q| Some(q.pid) == daemon);
-        // `ph heavy` stands above what it runs. Any other ph has nothing below it.
-        let through = |stop: &dyn Fn(&Proc) -> bool| line(&at, p).take_while(|q| !stop(q)).skip(1).any(is_ph);
+        // `ph heavy` stands above what it runs, in the same process group. What runs in a pane of a second ph has a group of its own.
+        let through = |stop: &dyn Fn(&Proc) -> bool| {
+            let up: Vec<&Proc> = line(&at, p).take_while(|q| !stop(q)).collect();
+            up.windows(2).any(|w| is_ph(w[1]) && w[0].pgid == w[1].pgid)
+        };
+        let other = line(&at, p).last().filter(|q| top(q) && Some(q.pid) != daemon);
         let w = if let Some(s) = session {
             let root = below(&is_agent); // the agent itself has none before it, so it is its own
             let rests = is_agent(p) && slow.panes.get(&s).is_some_and(|p| p.state == "done" || p.state == "idle");
@@ -297,6 +308,8 @@ fn whose(all: &[Proc], slow: &Slow, memory: &mut Memory, folder: &dyn Fn(i32) ->
             let root = below(&|q| !left.contains_key(&q.pid));
             let there = slow.agents.values().any(|n| n == s);
             Whose { root: root.key(), session: Some(s.clone()), kind: if there { Kind::Detached } else { Kind::LeftOver }, heavy: false }
+        } else if let Some(o) = other {
+            Whose { root: o.key(), session: None, kind: Kind::OtherPh, heavy: false }
         } else if is_ph(p) && (!in_ph || Some(p.ppid) == daemon) || in_ph && above.contains(&p.pid) {
             Whose { root: daemon.and_then(|d| at.get(&d)).map_or(p.key(), |d| d.key()), session: None, kind: Kind::Ph, heavy: false }
         } else {
@@ -380,7 +393,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         }
         // A shell only starts the program that counts, so the row has that one's name.
         let mut top = root;
-        while SHELLS.contains(&all[top].name.as_str()) && kind != Kind::Ph {
+        while SHELLS.contains(&all[top].name.as_str()) && !matches!(kind, Kind::Ph | Kind::OtherPh) {
             let mut under = sorted.iter().filter(|i| all[**i].ppid == all[top].pid);
             let Some(next) = under.clone().find(|i| !SHELLS.contains(&all[**i].name.as_str())).or_else(|| under.next()) else { break };
             top = *next;
@@ -486,6 +499,24 @@ mod tests {
         let r = look(&all, &slow, &mut m);
         assert_eq!((r[&20].session.as_str(), r[&20].kind), ("", Kind::InPh));
         assert_eq!(r[&40].kind, Kind::LeftOver);
+    }
+
+    #[test]
+    fn a_second_ph_is_a_row_of_its_own_and_not_ph_heavy() {
+        let (mut all, mut slow) = mac();
+        let mut m = Memory::default();
+        all.splice(0..0, [p(5, 1, 5, "ph"), p(6, 5, 6, "zsh"), p(7, 6, 7, "ph")]); // it stands first in the list
+        all.extend([p(34, 21, 34, "ph"), p(35, 34, 35, "pane-test")]); // and one that an agent started
+        let r = look(&all, &slow, &mut m);
+        assert_eq!((r[&5].name.as_str(), r[&5].n, r[&5].kind), ("ph", 3, Kind::OtherPh));
+        assert_eq!((r[&10].n, r[&10].kind), (2, Kind::Ph));
+        assert_eq!((r[&34].n, r[&34].kind), (2, Kind::Agent));
+        assert_eq!(r[&30].kind, Kind::InHeavy);
+        // The real one is known also after its last agent.
+        all.retain(|p| ![21, 30, 31, 32, 34, 35].contains(&p.pid));
+        slow.agents.clear();
+        let r = look(&all, &slow, &mut m);
+        assert_eq!((r[&5].kind, r[&10].kind, r[&20].kind), (Kind::OtherPh, Kind::Ph, Kind::InPh));
     }
 
     #[test]

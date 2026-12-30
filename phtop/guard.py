@@ -250,7 +250,7 @@ def state(s=None, new=False):
 
 
 def fresh(mode):
-    return {"mode": mode, "began": time.time(), "minutes": 0, "held": 0, "holds": [], "said": [], "own": 0.0, "last": None, "told": False}
+    return {"mode": mode, "began": time.time(), "minutes": 0, "warned": 0, "held": 0, "holds": [], "said": [], "own": 0.0, "last": None, "told": False}
 
 
 def trial(s, r):
@@ -260,6 +260,7 @@ def trial(s, r):
     if own is not None:  # it begins at 0 again in a new process
         s["own"] += own - s["last"] if s["last"] is not None and own >= s["last"] else 0
         s["last"] = own
+    s["warned"] = s.get("warned", 0) + (r.get("pressure", 1) >= 2)
     if ours():
         s["held"] += 1
         if s["holds"] and r["t"] - s["holds"][-1][1] < 90:
@@ -277,7 +278,8 @@ def result(s):
     clock = lambda t: time.strftime("%H:%M", time.gmtime(t))
     return " ".join((
         f"From the guard of the Mac: its trial is over after {s['minutes']} minutes, ended by {s['why']}.",
-        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
+        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else f"macOS warned of memory in {s['warned']} minutes, but the guard could hold no run: somebody else's calm stood there, or its own couldn't be written."
+        if s["warned"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
         "It wrote to you " + ", ".join(f"at {clock(t)} ({why})" for t, why in s["said"]) + "." if s["said"] else "It wrote nothing to you.",
         f"Its cost: {100 * s['own'] / max(1, 60 * (s['minutes'] - 1)):.1f}% of 1 core and {s['mb']} MB.",
         "From now on it only records. phtop reads the record and says whether each was right."))

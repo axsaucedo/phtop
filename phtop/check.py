@@ -305,6 +305,13 @@ ok("set on after a trial that ended in a hold, it speaks of no old hold", len(sa
 whole(X + "/data-again-2", "w" * 15 + "." * 60 + "o" + "w")
 ok("and its first new hold lets nothing begin", guard.level() == "0 1", guard.level())
 guard.free()
+
+# A warning beside a person's calm is no hold, but it was a warning
+with open(calm, "w") as h:
+    h.write("50 1 40 for a person\n")
+said = whole(X + "/data-person", "w" * 60)
+os.remove(calm)
+ok("the end of the trial doesn't say that macOS never warned when it did", len(said) == 1 and "never warned" not in said[0] and "warned of memory in 60 minutes" in said[0], said)
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

@@ -374,6 +374,8 @@ mod tests {
         app.rows[0].lock = None;
         app.chosen.insert((325, 17));
         let mut ending = Ending::default();
+        // A chosen program is no survivor.
+        assert!(ending.selection(&app, true).is_err());
         let picked = ending.selection(&app, false).unwrap();
         assert_eq!(picked[0].name, "fixture");
         // One that was chosen and has no row any more: not even the other one is asked about.

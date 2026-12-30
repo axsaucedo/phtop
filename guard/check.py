@@ -130,6 +130,15 @@ guard.PH = fake
 rest = guard.resting()
 guard.PH = was
 ok("the phantom isn't among those that could be closed", rest == ["shop"], rest)
+
+# ph tell may take 60 seconds, and on a busy Mac it does. One that is given up before then arrives all the same, and is said again
+slow = X + "/slow"
+with open(slow, "w") as h:
+    h.write("#!/bin/sh\nsleep 35\n")
+os.chmod(slow, 0o755)
+fast, guard.TELL = guard.TELL, [slow]
+ok("a phantom that takes its time has heard it", guard.tell("a word"))
+guard.TELL = fast
 open(HEARD, "w").close()
 if sys.argv[1:] == ["--quick"]:
     print("all green" if not bad else f"{bad} red")

@@ -122,7 +122,7 @@ def words(why, r):
 
 def tell(text):
     try:
-        return subprocess.run([*TELL, text], capture_output=True, timeout=30).returncode == 0
+        return subprocess.run([*TELL, text], capture_output=True, timeout=70).returncode == 0  # ph itself gives up after 60
     except (OSError, subprocess.TimeoutExpired):
         return False
 

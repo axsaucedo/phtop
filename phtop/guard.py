@@ -21,12 +21,13 @@ IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by it
 TRIAL = {"minutes": 60, "said": 3, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
+SPARE = 120  # seconds in which the look after LONG has to be done
 TOP = "/usr/bin/top"
 MARK = "the guard, macOS is short of memory"
 
 
 class Rules:
-    """Minutes in, acts out: ("hold", until), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
+    """Minutes in, acts out: ("hold", until, whether 1 run at a time may go), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
 
     def __init__(self):
         self.held, self.quiet, self.over, self.said = False, 0, {}, {}
@@ -36,7 +37,6 @@ class Rules:
         acts, t = [], r["t"]
         if r.get("pressure", 1) >= 2:  # 2 is macOS's warning, 4 is critical
             self.held, self.quiet = True, 0
-            acts.append(("hold", t + HOLD))
         elif self.held:
             self.quiet += 1
             if self.quiet >= 3:
@@ -45,7 +45,10 @@ class Rules:
         if self.held:
             if self.since is None:
                 self.since = t
-            if not self.quiet and t - self.since >= LONG and t - self.said.get("hold", 0) >= HOUR:
+            long = t - self.since > LONG - 30  # the 5th look is not always 300 seconds after the first
+            if long or not self.quiet:  # nothing may begin until 1 fixed end, a bit after LONG: also when the guard dies, or a quiet minute comes then
+                acts.append(("hold", t + HOLD if long else self.since + LONG + SPARE, long))
+            if not self.quiet and long and t - self.said.get("hold", 0) >= HOUR:
                 acts.append(("wake", "hold"))
         slow = [s for s in r.get("connect") or [] if s is not None]
         for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
@@ -88,11 +91,11 @@ def held_gb():
 
 
 def largest(rows):
-    """The 3 programs beside the sessions that hold most. The rows count too little for those of macOS, so top is asked too."""
+    """The 3 programs beside the sessions that hold most. The rows count too little for those of macOS, so top is asked for them."""
     hold = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in rows.items() if k.startswith("app:")}
     try:
         for gb, name in top():
-            if name in hold:
+            if rows.get("app:" + name, {}).get("not_ours"):
                 hold[name] = max(hold[name], gb)
     except (OSError, subprocess.TimeoutExpired):
         pass
@@ -188,12 +191,12 @@ def words(why, r, since=None):
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first {LONG // 60} 1 at a time may go, but no whole suite, as long as macOS warns.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first {LONG // 60} minutes 1 at a time may go, but no whole suite, as long as macOS warns.",
              "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
         "From the guard of the Mac:", first,
-        "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
+        "For macOS memory is critical, and then ph heavy itself lets nothing begin." if r.get("pressure", 1) >= 4 else "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
         {True: "The guard lets 1 new run of ph heavy go at a time." if level() == "120 1" else "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
         f"Most memory: all sessions {sum(v['mb'] for v in rows.values()) / 1024:.1f} GB, " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in r["largest"]) + "." if r.get("largest") else "",
         f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
@@ -219,7 +222,7 @@ def act(rules, r):
     for a in rules.step(r):
         if a[0] == "hold":
             try:
-                did.append("hold" if hold(a[1], bool(rules.since) and r["t"] - rules.since >= LONG) else "somebody else's calm stays")
+                did.append("hold" if hold(*a[1:]) else "somebody else's calm stays")
             except OSError as e:  # the phantom still has to hear of the rest
                 did.append("could not hold: " + type(e).__name__)
             if did[-1] != "hold":
@@ -329,6 +332,8 @@ def main():
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
     if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
         rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
+    elif holds():  # its 5 minutes go on, and do not begin anew
+        rules.since = time.time() + left() - LONG - SPARE
     for n, r in enumerate(measure.minutes()):
         try:
             s = state() if saved else s  # with a full disk the file is old, and the trial has to end all the same

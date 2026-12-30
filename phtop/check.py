@@ -274,10 +274,10 @@ if PART == "--quick":
         h.write("#!/bin/sh\nprintf 'Processes: 3\\n\\nMEM   COMMAND\\n13G   big one         \\n900M+ small-one\\n2048M in-a-session\\n'\n")
     os.chmod(X + "/top", 0o755)
     real, guard.TOP = guard.TOP, X + "/top"
-    who = {"app:big one": 1024, "app:small-one": 3072, "app:third": 512, "app:fourth": 100, "pane:shop": 2048}
+    who = {"app:big one": 1024, "app:small-one": 3072, "app:third": 512, "app:in-a-session": 100, "pane:shop": 2048}
     start, tells = time.time(), guard.Rules()
-    [guard.act(tells, minute(t=start + 60 * i, pressure=2, rows={k: {"mb": v, "cores": 0, "heavy": 0} for k, v in who.items()})) for i in range(6)]
-    ok("a long hold names the largest programs", "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
+    [guard.act(tells, minute(t=start + 60 * i, pressure=2, rows={k: {"mb": v, "cores": 0, "heavy": 0, "not_ours": int(k == "app:big one")} for k, v in who.items()})) for i in range(6)]
+    ok("a long hold names the largest programs, and gives none the size of one in a session", "After the first 5 minutes 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
     ok("all of it is counted", guard.held_gb() == 15.9, guard.held_gb())
     guard.TOP = X + "/not-there"
     ok("without top it names what the rows know", guard.largest({"app:third": {"mb": 512}}) == [("third", 0.5)])
@@ -386,6 +386,25 @@ if PART == "--quick":
     was = guard.level()
     said = whole(D, "ww")
     ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == ("120 1", "120 1", []), (was, guard.level(), said))
+    guard.free()
+
+    # All runs stand still for 5 minutes at most, whatever happens to the guard or the warning
+    D = X + "/data-restart"
+    whole(D, "o" + "w" * 4)
+    was = guard.level()
+    whole(D, "ww", 5)
+    ok("a restart in the first 5 minutes doesn't begin them anew", (was, guard.level()) == ("0 1", "120 1"), (was, guard.level()))
+    guard.free()
+    start, tells = time.time(), guard.Rules()
+    guard.act(tells, minute(t=start, pressure=2))
+    ok("a guard that is gone stops all for 7 minutes at most", 300 < guard.left() <= 420, guard.left())
+    did = [guard.act(tells, minute(t=start + 60 * i, pressure=2 if i < 5 else 1)) for i in range(1, 6)]
+    ok("a quiet 5th minute lets 1 run at a time go too", guard.level() == "120 1", (guard.level(), did))
+    [guard.act(tells, minute(t=start + 60 * i)) for i in (6, 7)]
+    ok("and the 3rd quiet one all", not os.path.exists(calm))
+    said, tells = len(heard()), guard.Rules()
+    [guard.act(tells, minute(t=start + 60 * i, pressure=4)) for i in range(6)]
+    ok("it says when ph heavy itself lets nothing begin", len(heard()) == said + 1 and "critical" in heard()[-1], heard()[said:])
     guard.free()
 
     # Under "120 1" ph heavy gives a whole suite no place, since it wants 2: the phantom has to know

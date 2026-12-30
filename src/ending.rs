@@ -72,8 +72,8 @@ fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<St
     for t in targets {
         let more = match t.more {
             0 => String::new(),
-            1 => "1 more program in this row".into(),
-            n => format!("{n} more programs in this row"),
+            1 => "1 more program in this row gets no signal".into(),
+            n => format!("{n} more programs in this row get no signal"),
         };
         lines.extend([t.label(), more, t.warning()].into_iter().filter(|l| !l.is_empty()));
     }
@@ -345,7 +345,7 @@ mod tests {
         assert!(screen(l, "0248").contains("Type 0248"));
         // The longest of all still fits into 80 columns.
         let long = Target { key: (99999, 17), name: "X".repeat(80), agent: "a resting agent", others: "an agent may have let it go", ..t.clone() };
-        for (more, says) in [(1, "1 more program in this row"), (1234, "1234 more programs in this row")] {
+        for (more, says) in [(1, "1 more program in this row gets no signal"), (1234, "1234 more programs in this row get no signal")] {
             let l = lines(&[Target { more, ..long.clone() }], (80, 10), false).unwrap();
             assert_eq!((l[1].as_str(), l[2].as_str()), ("99999  XXXXXXXXXXXXXX~  session XXXXXXXXXXXXXX~", says));
             assert_eq!(l[3], long.warning());

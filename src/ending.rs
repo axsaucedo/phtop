@@ -11,7 +11,7 @@ struct Target {
     session: String,
     agent: &'static str,
     inside: bool,
-    shared: bool,
+    others: &'static str,
 }
 
 impl Target {
@@ -26,7 +26,11 @@ impl Target {
                 _ => "an agent at work",
             },
             inside: r.agent_inside,
-            shared: matches!(r.kind, Kind::Detached | Kind::LeftOver | Kind::Yours),
+            others: match r.kind {
+                Kind::Detached | Kind::LeftOver => "others may still use it",
+                Kind::Yours => "an agent may have let it go",
+                _ => "",
+            },
         })
     }
 
@@ -46,7 +50,7 @@ impl Target {
     }
 
     fn warning(&self) -> String {
-        [self.agent, if self.inside { "an agent runs in this row" } else { "" }, if self.shared { "others may still use it" } else { "" }]
+        [self.agent, if self.inside { "an agent runs in this row" } else { "" }, self.others]
             .into_iter()
             .filter(|w| !w.is_empty())
             .collect::<Vec<_>>()
@@ -210,7 +214,7 @@ impl Ending {
 mod tests {
     use super::*;
     fn target() -> Target {
-        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, shared: false }
+        Target { key: (325, 17), name: "fixture".into(), session: "sample".into(), agent: "", inside: false, others: "" }
     }
 
     #[test]
@@ -262,7 +266,14 @@ mod tests {
 
     #[test]
     fn question_fits_every_target_and_keeps_text_in_its_field() {
-        let t = Target { name: "Yes\r\n\x1b[2J".into(), session: "X".repeat(80), agent: "an agent at work", inside: true, shared: true, ..target() };
+        let t = Target {
+            name: "Yes\r\n\x1b[2J".into(),
+            session: "X".repeat(80),
+            agent: "an agent at work",
+            inside: true,
+            others: "others may still use it",
+            ..target()
+        };
         let l = lines(&[t.clone(), t.clone()], (110, 10), true).unwrap();
         assert!(l[0].contains("SIGKILL"));
         assert_eq!(l[1], "325  Yes[2J  session XXXXXXXXXXXXXX~");
@@ -283,7 +294,7 @@ mod tests {
             (true, Kind::Codex, "an agent at work"),
             (true, Kind::Resting, "a resting agent"),
             (false, Kind::Agent, ""),
-            (false, Kind::Yours, "others may still use it"),
+            (false, Kind::Yours, "an agent may have let it go"),
             (false, Kind::Detached, "others may still use it"),
             (false, Kind::LeftOver, "others may still use it"),
         ] {

@@ -49,7 +49,8 @@ ph shows you what the plugin runs, and nothing of it starts before you press `y`
 |---|---|
 | `j` `k`, arrows, PageUp, PageDown, `g`, `G` | move |
 | `enter` | what the program is: its parts, their process ids, cores and memory |
-| `s`, or a click on a column | sort by it |
+| `s` | sort by the next column |
+| a click on a column's name | sort by that column |
 | `P`, `M`, `r` | sort by processor, by memory, turn the order round |
 | `/` | find by name, session, piece or process id |
 | `t` | as a tree, or as a table again |

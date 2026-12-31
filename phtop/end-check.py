@@ -243,6 +243,20 @@ def check(folder, ph_source):
                     keys(code)
                     until("changed program skipped", lambda: re.search(rf"skipped\s+{pids['three']}\b", read()))
                     assert living() == {"one", "three"} and children(pids["three"], folder, [agent])
+                    keys(" ")
+
+                    # With a the program and what it started are chosen at once, named in 1 question and ended, and nothing beside them.
+                    pids.update(children(pids["three"], folder, [agent]))
+                    keys("/" + "\x7f" * 12 + str(pids["three"]) + "\r")
+                    until("the row of the family", lambda: any("three" in line and "·" in line for line in read().splitlines()))
+                    time.sleep(0.65)
+                    keys("a")
+                    until("the family is chosen", lambda: "three is chosen with all that it started: 2 in all" in read())
+                    keys("x")
+                    keys(prompt({"three", agent}))
+                    until("the family has ended", lambda: all(re.search(rf"ended\s+{pids[n]}\b", read()) for n in ("three", agent)))
+                    assert living() == {"one"}
+                    keys(" ")
                     keys("q")
                     # The signals went to the chosen ones and not to the program that started them.
                     assert executable(root) == folder / "fixtures"

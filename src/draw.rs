@@ -223,7 +223,7 @@ fn gauges(p: &mut Page, app: &App, y: usize, bars: bool) {
     let net = slow.map_or("?".into(), |s| format!("{s:.2} s"));
     let all = [
         ("Cores", format!("{:.1}", m.busy), format!("of {:.0}", m.cores), part(m.busy, m.cores), LEAD),
-        // Over 120 the guard wakes the phantom.
+        // 120 is the limit over which ph heavy lets nothing begin.
         ("Load", format!("{:.0}", m.load), String::new(), part(m.load, 120.0), if m.load > 120.0 { AMBER } else { LEAD }),
         (name("Memory", "Mem"), format!("{:.1}", m.used), format!("of {:.0} GB", m.memory), part(m.used, m.memory), if m.pressure > 1 { AMBER } else { BLUE }),
         ("Swap", format!("{:.1}", m.swap), format!("of {:.0} GB", m.swap_total), part(m.swap, m.swap_total), BLUE),

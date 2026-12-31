@@ -30,9 +30,9 @@ MARK = "the guard, macOS is short of memory"
 class Rules:
     """Minutes in, acts out: ("hold", until, whether 1 run at a time may go), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
 
-    def __init__(self):
+    def __init__(self, remembered=None):
         self.held, self.quiet, self.blind = False, 0, 0  # blind: minutes in a row with an error
-        self.said, self.told = {}, set()  # when each was said last, and what needs no word until it is over
+        self.said, self.told, self.warned = remembered or ({}, set(), None)  # when each was said last, what needs no word until it is over, when macOS began to warn
         self.since = None  # when the hold began
 
     def due(self, why, t):
@@ -42,15 +42,20 @@ class Rules:
         self.said[why] = t
         self.told |= {why, "hold"} if why == "critical" else {why}  # critical says more than hold
 
+    def over(self):
+        self.told -= {"hold", "critical"}
+        self.warned = None
+
     def step(self, r):
         acts, t = [], r["t"]
         if r.get("pressure", 1) >= 2:  # 2 is macOS's warning, 4 is critical
             self.held, self.quiet = True, 0
+            self.warned = t if self.warned is None else self.warned
         elif self.held:
             self.quiet += 1
             if self.quiet >= 3:
                 self.held, self.since = False, None
-                self.told -= {"hold", "critical"}
+                self.over()
                 acts.append(("free",))
         if self.held:
             if self.since is None:
@@ -60,7 +65,7 @@ class Rules:
                 acts.append(("hold", t + HOLD if long else self.since + LONG + SPARE, long))
             if r.get("pressure", 1) >= 4 and self.due("critical", t):
                 acts.append(("wake", "critical"))
-            elif not self.quiet and long and self.due("hold", t):
+            elif not self.quiet and t - self.warned > LONG - 30 and self.due("hold", t):  # also when somebody else's calm stands
                 acts.append(("wake", "hold"))
         return acts
 
@@ -196,11 +201,12 @@ def free():
     return False
 
 
-def words(why, r, since=None):
+def words(why, r, warned):
     """1 line for the phantom."""
+    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
-    first = {"hold": f"macOS has warned of memory for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, so new runs of ph heavy go 1 at a time. Nothing has to be done.",
+    first = {"hold": f"macOS has warned of memory for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
              "critical": "for macOS memory is critical, so ph heavy lets nothing begin."}[why]
     most = ", ".join([f"all sessions {sum(rows.values()):.1f} GB"] + [f"{k} {gb:.1f} GB" for k, gb in r["largest"]])
     return f"From the guard of the Mac: {first} Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")
@@ -236,11 +242,11 @@ def act(rules, r):
                 did.append("free" if free() else "no calm of its own to free")
             except OSError as e:  # it ends by its own time
                 did.append("could not free: " + type(e).__name__)
-        elif a[1] != "hold" or rules.since:  # a person's calm can have come in this very minute
+        else:
             r["largest"] = largest(r["rows"])
             if a[1] == "critical":
                 r["resting"] = resting()
-            if tell(words(a[1], r, rules.since)):  # one that did not arrive is said again in a minute
+            if tell(words(a[1], r, rules.warned)):  # one that did not arrive is said again in a minute
                 rules.heard(a[1], r["t"])
                 did.append("woke the phantom: " + a[1])
             else:
@@ -253,6 +259,8 @@ def blind(rules, r):
     n = rules.blind = rules.blind + 1 if "error" in r else 0
     if not n:
         rules.told.discard("blind")
+    if n == 5:  # nobody knows whether macOS still warns
+        rules.over()
     if n >= 5 and rules.due("blind", r["t"]):
         came = tell(f"From the guard of the Mac: it has seen nothing for {n} minutes ({r['error']}). Until it sees again it neither holds runs nor warns.")
         if came:
@@ -321,6 +329,19 @@ def result(s):
         "From now on it only records. phtop reads the record and says whether each was right."))
 
 
+def remembered():
+    """What was said before a restart, from the last minute in now.json, or a guard that falls over would say it each time. After a longer gap only the times count."""
+    try:
+        with open(DATA + "/now.json") as h:
+            r = json.load(h)
+        said, told, warned = dict(r["guard"].get("said", {})), set(r["guard"].get("told", [])), r["guard"].get("warned")
+        return (said, told, warned) if time.time() - r["t"] < HOLD else (said, set(), None)
+    except FileNotFoundError:
+        return {}, set(), None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return dict.fromkeys(("hold", "critical", "blind"), time.time()), set(), None
+
+
 def clear():
     """Its own numbers go after 14 days: only files with the name that it gives them, and none that is a link."""
     old = time.strftime("guard-%Y-%m-%d.jsonl", time.gmtime(time.time() - KEEP * 86400))
@@ -334,11 +355,10 @@ def main():
     one = open(DATA + "/guard.lock", "w")
     fcntl.flock(one, fcntl.LOCK_EX)  # one guard at a time: a second one waits here until the first is gone
     import measure
-    rules, held, s, day, saved = Rules(), None, state(), "", True
-    rules.held = bool(ours())  # one that died while it held goes on, and lets go
-    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
+    rules, held, s, day, saved = Rules(remembered()), None, state(), "", True
+    rules.held = bool(ours()) or rules.warned is not None  # one that died while it held goes on, and lets go
+    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes
         rules.since = time.time() - LONG - 60
-        rules.heard("hold", time.time())
     elif holds():  # its 5 minutes go on, and do not begin anew
         rules.since = time.time() + left() - LONG - SPARE
     for n, r in enumerate(measure.minutes()):
@@ -369,7 +389,7 @@ def main():
                 pass
             s["told"] = tell(result(s))  # if it doesn't arrive it is said again in a minute
         saved = state(s)
-        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds()}
+        r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds(), "said": rules.said, "told": sorted(rules.told), "warned": rules.warned}
         try:
             if day != time.strftime("%Y-%m-%d", time.gmtime()):
                 day = time.strftime("%Y-%m-%d", time.gmtime())

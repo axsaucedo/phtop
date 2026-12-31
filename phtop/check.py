@@ -258,7 +258,7 @@ if PART == "--quick":
     ok("the log says free of its own calm, and not of a person's", freed("") == ["free"] and "free" not in freed("50 1 40 for a person\n"))
 
 
-    # After 5 minutes 1 run at a time may go, or a night with a long warning would stand still
+    # After 5 minutes a few may go, or a night with a long warning would stand still
     def words_of_calm(n):
         start, tells = time.time(), guard.Rules()
         [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(n)]
@@ -267,7 +267,7 @@ if PART == "--quick":
         return text.split()[:2]
 
 
-    ok("in the first 5 minutes nothing may begin, after them 1 at a time", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["120", "1"]], [words_of_calm(5), words_of_calm(6)])
+    ok("in the first 5 minutes nothing may begin, after them a few", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["120", "2"]], [words_of_calm(5), words_of_calm(6)])
 
     # It says who holds the memory, also a program of macOS for which the rows count too little
     with open(X + "/top", "w") as h:
@@ -277,7 +277,7 @@ if PART == "--quick":
     who = {"app:big one": 1024, "app:small-one": 3072, "app:third": 512, "app:in-a-session": 100, "pane:shop": 2048}
     start, tells = time.time(), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=2, rows={k: {"mb": v, "cores": 0, "heavy": 0, "not_ours": int(k == "app:big one")} for k, v in who.items()})) for i in range(6)]
-    ok("a long hold names the largest programs, and gives none the size of one in a session", "After the first 5 minutes 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
+    ok("a long hold names the largest programs, and gives none the size of one in a session", "After the first 5 minutes 1 whole suite alone or 2 other runs at a time may go" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
     ok("all of it is counted", guard.held_gb() == 15.9, guard.held_gb())
     guard.TOP = X + "/not-there"
     ok("without top it names what the rows know", guard.largest({"app:third": {"mb": 512}}) == [("third", 0.5)])
@@ -372,12 +372,12 @@ if PART == "--quick":
     os.remove(calm)
     ok("a calm that is over isn't counted as holding", count["held"] == 0 and count["holds"] == [], count)
 
-    # A long hold is said in a minute with a warning, when 1 run may really go
+    # A long hold is said in a minute with a warning, when a few may really go
     said, start, tells = len(heard()), time.time(), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=1 if i == 5 else 2)) for i in range(6)]
-    ok("in a quiet 5th minute it doesn't say that 1 run may go", heard()[said:] == [], heard()[said:])
+    ok("in a quiet 5th minute it doesn't say that a few may go", heard()[said:] == [], heard()[said:])
     guard.act(tells, minute(t=start + 60 * 6, pressure=2))
-    ok("but in the next one with a warning, and so it is", len(heard()) == said + 1 and guard.level() == "120 1", heard()[said:])
+    ok("but in the next one with a warning, and so it is", len(heard()) == said + 1 and guard.level() == guard.FEW, heard()[said:])
     guard.free()
 
     # A restart in a long hold doesn't stop all work for another 5 minutes
@@ -385,7 +385,7 @@ if PART == "--quick":
     whole(D, "o" + "w" * 7)
     was = guard.level()
     said = whole(D, "ww")
-    ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == ("120 1", "120 1", []), (was, guard.level(), said))
+    ok("after a restart in a long hold a few still go, and nothing is said again", (was, guard.level(), said) == (guard.FEW, guard.FEW, []), (was, guard.level(), said))
     guard.free()
 
     # All runs stand still for 5 minutes at most, whatever happens to the guard or the warning
@@ -393,25 +393,18 @@ if PART == "--quick":
     whole(D, "o" + "w" * 4)
     was = guard.level()
     whole(D, "ww", 5)
-    ok("a restart in the first 5 minutes doesn't begin them anew", (was, guard.level()) == ("0 1", "120 1"), (was, guard.level()))
+    ok("a restart in the first 5 minutes doesn't begin them anew", (was, guard.level()) == ("0 1", guard.FEW), (was, guard.level()))
     guard.free()
     start, tells = time.time(), guard.Rules()
     guard.act(tells, minute(t=start, pressure=2))
     ok("a guard that is gone stops all for 7 minutes at most", 300 < guard.left() <= 420, guard.left())
     did = [guard.act(tells, minute(t=start + 60 * i, pressure=2 if i < 5 else 1)) for i in range(1, 6)]
-    ok("a quiet 5th minute lets 1 run at a time go too", guard.level() == "120 1", (guard.level(), did))
+    ok("a quiet 5th minute lets a few go too", guard.level() == guard.FEW, (guard.level(), did))
     [guard.act(tells, minute(t=start + 60 * i)) for i in (6, 7)]
     ok("and the 3rd quiet one all", not os.path.exists(calm))
     said, tells = len(heard()), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=4)) for i in range(6)]
     ok("it says when ph heavy itself lets nothing begin", len(heard()) == said + 1 and "critical" in heard()[-1], heard()[said:])
-    guard.free()
-
-    # Under "120 1" ph heavy gives a whole suite no place, since it wants 2: the phantom has to know
-    said = len(heard())
-    start, tells = time.time(), guard.Rules()
-    [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(6)]
-    ok("it says that a whole suite still waits in a long hold", len(heard()) == said + 1 and "no whole suite" in heard()[-1], heard()[said:])
     guard.free()
     open(HEARD, "w").close()
 
@@ -481,10 +474,10 @@ if PART == "--late":
     if os.path.exists(calm):
         os.remove(calm)
 
-    # 5. In a long hold 1 run at a time goes
+    # 5. In a long hold a whole suite goes, and nothing beside it
     guard.IDLE = 0  # here the place counts, and not what else runs on the Mac
     guard.hold(time.time() + 600, True)
-    one = subprocess.Popen([guard.PH, "heavy", "sleep", "20"], stdout=subprocess.DEVNULL, stderr=open(X + "/err-one", "w"))
+    one = subprocess.Popen([guard.PH, "heavy", "sleep", "20"], stdout=subprocess.DEVNULL, stderr=open(X + "/err-one", "w"), env={**os.environ, "HEAVY_SUITE": "1"})
     until = time.time() + 180
     while time.time() < until and not subprocess.run(["/usr/bin/pgrep", "-P", str(one.pid)], capture_output=True).stdout:
         time.sleep(0.5)
@@ -493,7 +486,7 @@ if PART == "--late":
         sys.exit("The Mac has no room now, so the long hold was not checked. " + open(X + "/err-one").read())
     two = run()
     came, err = ended(two, 10)
-    ok("in a long hold 1 run goes, and a second one waits for it", not came and time.time() < until, err)
+    ok("in a long hold a whole suite goes, and another run waits for it", not came and time.time() < until, err)
     came, err = goes(two, 90)
     ok("and goes after it", came, err)
     one.wait()

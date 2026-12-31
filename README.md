@@ -72,9 +72,10 @@ It looks again every 2 seconds. The rows stay in their place for 10 seconds afte
 3. Each gets the normal signal to end, so it can still save its work. After 3 seconds phtop says which ended and which stayed. For those that stayed, `f` asks once more and then forces them, and what they hadn't saved is lost.
 
 - **1 row can be more than 1 program.** A row such as `rustc, 6` ends only the 1 program that the box names, and the others get no signal. The tree (`t`) shows each of them in a row of its own.
-- phtop looks at each program again right before its signal. It skips it if it is another program by now, or if its session or a warning has changed.
+- phtop looks at each program again right before its signal. It skips it if it is another program by now, or if its name, its session or a warning has changed. Only the warning of an agent that got its signal in the same answer may be gone.
 - Some can't be chosen: what belongs to macOS, to another user or to ph itself, the phantom with all it started, a program with an agent running below it, and whatever phtop isn't sure of. Nor can the first program of a pane, unless it is the agent: close the pane in ph.
 - `x` and `f` work only when you opened phtop with `C-a T`. The answer has to be yours, and ph lets agents type nothing into a pane that asks for permission.
+- It needs ph in Ghostty or in Apple's Terminal. In iTerm2 you see the box but can't answer it, since ph can't tell there who types.
 
 ## The guard
 
@@ -110,8 +111,9 @@ The guard belongs to `ph heavy`, the command by which agents start builds and te
 make lint           # needs ruff and shellcheck
 make test           # the rules of the guard, under a minute
 make test-screen    # the rules of the screen, and the real screen over programs that the check starts itself
+make test-end       # ending programs, in a ph of its own. Needs a built clone of phactory: PH_SRC=FOLDER, ../phactory if you don't say one
 make test-all       # the guard with the real ph heavy, up to 9 minutes. Needs ph
-make test-key       # the plugin's key in a ph of its own. Needs a built clone of phactory: PH_SRC=FOLDER, ../phactory if you don't say one
+make test-key       # the plugin's key in a ph of its own. Needs the same
 make test-plugin    # ph takes the plugin in, restarts and lets it go. Needs the same
 ```
 

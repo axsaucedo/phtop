@@ -192,7 +192,7 @@ def check(folder, ph_source):
                     cli("focus", "End")
                     keys("x")
                     code = prompt(wanted)
-                    # The mouse is the host user's too, and neither a move nor its wheel is an answer.
+                    # The mouse is the user's too, and neither a move nor its wheel is an answer.
                     keys("\x1b[<35;60;20M\x1b[<35;61;21M\x1b[<64;61;21M")
                     time.sleep(0.5)
                     assert prompt(wanted) == code
@@ -203,7 +203,7 @@ def check(folder, ph_source):
                         cli("press", digit, check=False)
                     assert prompt(wanted) == code and living() == set(names)
 
-                    # 4. Try the mandate route and answer from the Floor's own process.
+                    # 4. Try tell --yes and answer from the Floor's own process.
                     assert cli("tell", "End", "--yes", "1", code, check=False).returncode != 0
                     cli("focus", panel)
                     keys("yes End\r")

@@ -39,8 +39,9 @@ class Rules:
         return why not in self.told and t - self.said.get(why, 0) >= HOUR
 
     def heard(self, why, t):
-        self.said[why] = t
-        self.told |= {why, "hold"} if why == "critical" else {why}  # critical says more than hold
+        for w in (why, "hold") if why == "critical" else (why,):  # critical says more than hold
+            self.said[w] = t
+            self.told.add(w)
 
     def over(self):
         self.told -= {"hold", "critical"}
@@ -203,7 +204,7 @@ def free():
 
 def words(why, r, warned):
     """1 line for the phantom."""
-    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
+    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done." if level() == "120 1" else "so no new run of ph heavy begins for now. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
     first = {"hold": f"macOS has warned of memory for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
@@ -391,14 +392,14 @@ def main():
         saved = state(s)
         r["guard"] = {"mode": s["mode"], "minutes": s["minutes"], "holds": holds(), "said": rules.said, "told": sorted(rules.told), "warned": rules.warned}
         try:
+            with open(DATA + "/now.json.new", "w") as h:
+                json.dump(r, h)
+            os.replace(DATA + "/now.json.new", DATA + "/now.json")
             if day != time.strftime("%Y-%m-%d", time.gmtime()):
                 day = time.strftime("%Y-%m-%d", time.gmtime())
                 clear()
             with open(f"{DATA}/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl", "a") as h:
                 h.write(json.dumps(r, separators=(",", ":")) + "\n")
-            with open(DATA + "/now.json.new", "w") as h:
-                json.dump(r, h)
-            os.replace(DATA + "/now.json.new", DATA + "/now.json")
         except OSError as e:  # a full disk. One that ended here would begin anew each minute and never see 2 in a row
             print("the guard can't write its numbers:", type(e).__name__, file=sys.stderr, flush=True)
 

@@ -322,6 +322,17 @@ if PART == "--quick":
         return heard()[before:]
 
 
+    # A person's calm that ends in the 4th minute: its own hold begins then, and the words say that nothing begins yet
+    said, start, tells = len(heard()), time.time(), guard.Rules()
+    with open(calm, "w") as h:
+        h.write("50 1 40 for a person\n")
+    for i in range(6):
+        if i == 4:
+            os.remove(calm)
+        guard.act(tells, minute(t=start + 60 * i, pressure=2))
+    ok("while its own hold is new it doesn't say that 1 run may go", len(heard()) == said + 1 and "no new run of ph heavy begins" in heard()[-1] and guard.level() == "0 1", (heard()[said:], guard.level()))
+    guard.free()
+
     # Its own numbers go after 14 days, and nothing else does
     D = X + "/data-old"
     os.makedirs(D)

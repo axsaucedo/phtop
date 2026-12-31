@@ -70,16 +70,17 @@ It looks again every 2 seconds. The rows stay in their place for 10 seconds afte
 2. A box names each of them with its process id, and says so if an agent is at work in it or if others may still use it. It shows 4 digits. Only when you type these 4 digits do the programs end. Any other key cancels.
 3. Each gets the normal signal to end, so it can still save its work. After 3 seconds phtop says which ended and which stayed. For those that stayed, `f` asks once more and then forces them, and what they hadn't saved is lost.
 
-- phtop looks at each program again right before its signal, and skips it if anything that the box said has changed.
-- What belongs to macOS, to another user or to ph itself can't be chosen. The first program of a pane neither: close the pane in ph.
-- `x` and `f` work only in a pane of ph, since ph makes sure that the answer comes from your keyboard and not from an agent.
+- **1 row can be more than 1 program.** A row such as `rustc, 6` ends only the 1 program that the box names, and the others get no signal. The tree (`t`) shows each of them in a row of its own.
+- phtop looks at each program again right before its signal. It skips it if it is another program by now, or if its session or a warning has changed.
+- Some can't be chosen: what belongs to macOS, to another user or to ph itself, the phantom with all it started, a program with an agent running below it, and whatever phtop isn't sure of. Nor can the first program of a pane, unless it is the agent: close the pane in ph.
+- `x` and `f` work only when you opened phtop with `C-a T`. The answer has to be yours, and ph lets agents type nothing into a pane that asks for permission.
 
 ## The guard
 
 The guard belongs to `ph heavy`, the command by which agents start builds and test suites one after another.
 
-- **While macOS warns of memory,** new runs of `ph heavy` wait. After 5 minutes 1 run at a time may go. What runs already goes on.
-- **It writes to your phantom,** the leading session of ph, in 3 cases: macOS has warned for 5 minutes, macOS says that memory is critical, or the guard can't measure. Each is said once until it's over, and at most once an hour.
+- **While macOS warns of memory,** new runs of `ph heavy` wait, and until it has been calm for 3 minutes. After 5 minutes of waiting 1 run at a time may go. What runs already goes on.
+- **It writes to your phantom,** the leading session of ph, when macOS has warned for 5 minutes, when macOS says that memory is critical, and when the guard couldn't measure for 5 minutes in a row. Each is said once until it's over, and at most once an hour. It also writes the result of its trial.
 - **It begins with a trial.** The trial ends after 60 minutes or 15 minutes of holding, and then the guard only records. You decide what it does from there:
 
 ```sh
@@ -88,15 +89,15 @@ The guard belongs to `ph heavy`, the command by which agents start builds and te
 
 ## What it reads, keeps and sends
 
-- It reads the names of programs, their process ids, processor time, memory and disk use, and from ph the names of the sessions. For the session of an agent it also looks at the files in which Claude Code and Copilot note their process ids. It reads no command line and no environment, since those can hold a password or a token.
-- The guard keeps its numbers for 14 days in `~/.ph/plugins-data/phtop`. They hold names of programs and sessions, and they stay on your Mac.
+- It reads the names of programs, their process ids, when they began and what started them, the path of their files, and their processor time, memory and disk use. For some it compares the folder they work in, and keeps nothing of it. From ph it reads the names of the sessions, their state and what each works on. For the session of an agent it also looks at the files in which Claude Code and Copilot note their process ids. It reads no command line and no environment, since those can hold a password or a token.
+- The guard keeps its numbers for 14 days in `~/.ph/plugins-data/phtop`. They hold names of programs and sessions, and phtop sends them nowhere. But the guard's messages to the phantom name the largest programs and the resting sessions with their memory, and what an agent reads goes to the maker of its model.
 - Once a minute the guard opens a connection to github.com and api.anthropic.com and closes it, to see how long that takes. It sends nothing over it. The screen makes no connection.
 
 ## What it doesn't do
 
-- **It ends nothing by itself.** Neither the guard nor an agent can end a program with it.
+- **It ends nothing by itself.** The guard ends no program, and an agent isn't meant to end one with it.
 - **It doesn't slow or stop a build that runs.** The guard only lets new ones wait, and only those that start through `ph heavy`.
-- **It doesn't see everything.** macOS tells a program without administrator rights little about those of other users. For these phtop shows only the part of the memory that isn't compressed, and 0.0 cores for the first seconds.
+- **It doesn't see everything.** macOS tells a program without administrator rights little about those of other users. For these phtop shows only the part of the memory that isn't compressed, and 0.0 cores for about the first 10 seconds.
 - **It can't tell every agent's session.** It knows those of Claude Code and Copilot. A Codex session shows as "a Codex".
 - There is no settings file and no history of past hours on the screen.
 

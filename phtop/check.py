@@ -143,11 +143,10 @@ if PART == "--quick":
         p.wait()
     ok("nor for programs of others", "made-up" not in str(seen) and seen["pane:check"]["by"].get("sleep"), seen["pane:check"])
     # The recorder of the nights has a copy of the same rule
-    spec = importlib.util.spec_from_file_location("record", os.path.join(HERE, "../.github/adrs/001-phtop/research/spikes/record.py"))
-    if os.path.exists(spec.origin):
-        record = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(record)
-        ok("the recorder of the nights has the same rule", all(inspect.getsource(getattr(record, f)) == inspect.getsource(getattr(measure, f)) for f in ("named", "out")) and "pgid=,ucomm=" in inspect.getsource(record.snapshot))
+    spec = importlib.util.spec_from_file_location("record", os.path.join(HERE, "record.py"))
+    record = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(record)
+    ok("the recorder of the nights has the same rule", all(inspect.getsource(getattr(record, f)) == inspect.getsource(getattr(measure, f)) for f in ("named", "out")) and "pgid=,ucomm=" in inspect.getsource(record.snapshot))
     ok("a name that ends inside a letter costs no minute", measure.out("printf", "caf\\303") == "caf" + chr(0xFFFD))
     try:
         seen = measure.snapshot()

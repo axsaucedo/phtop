@@ -16,8 +16,7 @@ DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/phtop"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
-FEW = "120 2"  # the calm of a long hold. ph heavy gives a whole suite both places, so nothing begins beside it
-NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 whole suite alone or 2 other runs may go, and the phantom hears of it, once in an HOUR
+NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go, and the phantom hears of it, once in an HOUR
 IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by itself
 TRIAL = {"minutes": 60, "said": 3, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
@@ -28,7 +27,7 @@ MARK = "the guard, macOS is short of memory"
 
 
 class Rules:
-    """Minutes in, acts out: ("hold", until, whether a few may go), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
+    """Minutes in, acts out: ("hold", until, whether 1 run at a time may go), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
 
     def __init__(self):
         self.held, self.quiet, self.over, self.said = False, 0, {}, {}
@@ -147,9 +146,9 @@ def look():
 
 
 def hold(until, long=False):
-    """The file calm for ph heavy: nothing begins until then, or 1 whole suite or 2 other runs in a long hold, which would stop all work. One that somebody else wrote stays as it is until its time is over. It gets its
+    """The file calm for ph heavy: nothing begins until then, or 1 run at a time in a long hold, which would stop all work. One that somebody else wrote stays as it is until its time is over. It gets its
     name when its words are in it: a half one would count as somebody else's for good."""
-    now, first = look(), FEW if long else "0 1"
+    now, first = look(), "120 1" if long else "0 1"
     if now == "holds" and level() != first:
         now = "anew"
     if now in ("stays", "holds"):
@@ -192,13 +191,13 @@ def words(why, r, since=None):
     busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
     runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first {LONG // 60} minutes 1 whole suite alone or 2 other runs at a time may go, as long as macOS warns.",
+    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first {LONG // 60} minutes 1 at a time may go, also a whole suite, as long as macOS warns.",
              "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
              "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
     return " ".join(x for x in (
         "From the guard of the Mac:", first,
         "For macOS memory is critical, and then ph heavy itself lets nothing begin." if r.get("pressure", 1) >= 4 else "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
-        {True: "The guard lets 1 whole suite or 2 other runs of ph heavy go at a time." if level() == FEW else "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
+        {True: "The guard lets 1 new run of ph heavy go at a time." if level() == "120 1" else "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
         f"Most memory: all sessions {sum(v['mb'] for v in rows.values()) / 1024:.1f} GB, " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in r["largest"]) + "." if r.get("largest") else "",
         f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
 
@@ -331,7 +330,7 @@ def main():
     import measure
     rules, held, s, day, saved = Rules(), None, state(), "", True
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
-    if holds() and level() == FEW:  # in a long hold a few still go, and the phantom has heard of it
+    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
         rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
     elif holds():  # its 5 minutes go on, and do not begin anew
         rules.since = time.time() + left() - LONG - SPARE

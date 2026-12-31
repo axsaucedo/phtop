@@ -11,6 +11,7 @@ pub enum Col {
     Program,
     Session,
     Piece,
+    Id,
     Cores,
     Memory,
     Disk,
@@ -20,10 +21,11 @@ pub enum Col {
 
 impl Col {
     pub fn number(self) -> bool {
-        matches!(self, Col::Cores | Col::Memory | Col::Disk | Col::Runs)
+        matches!(self, Col::Id | Col::Cores | Col::Memory | Col::Disk | Col::Runs)
     }
     fn of(self, r: &Row) -> f64 {
         match self {
+            Col::Id => r.key.0 as f64,
             Col::Cores => r.cores,
             Col::Memory => r.mem as f64,
             Col::Disk => r.disk,
@@ -75,6 +77,8 @@ pub struct App {
     pub find: String,
     pub finding: bool,
     pub chosen: HashSet<Key>,
+    /// The program that is to be chosen with all that it started, once the tree is there.
+    family: Option<Key>,
     /// The place of the cursor among the rows that are shown, and the first of them on the screen.
     pub at: usize,
     pub top: usize,
@@ -108,6 +112,7 @@ impl App {
             find: String::new(),
             finding: false,
             chosen: HashSet::new(),
+            family: None,
             at: 0,
             top: 0,
             open: None,
@@ -139,7 +144,7 @@ impl App {
                 if let Some(n) = by.remove(&r.key) {
                     *r = Row { depth: r.depth, ..n };
                 } else {
-                    (r.ended, r.cores, r.disk, r.mem) = (true, 0.0, 0.0, 0);
+                    (r.ended, r.unknown, r.cores, r.disk, r.mem) = (true, false, 0.0, 0.0, 0);
                 }
                 if r.ended || r.lock.is_some() {
                     self.chosen.remove(&r.key);
@@ -164,6 +169,11 @@ impl App {
                 self.moved = Some(Instant::now());
             }
             self.tree_asked = false;
+            let free: HashSet<Key> = self.rows.iter().filter(|r| r.lock.is_none()).map(|r| r.key).collect();
+            self.chosen.retain(|k| free.contains(k));
+            if let Some(k) = self.family.take() {
+                self.choose_family(k);
+            }
         }
         self.keep_in();
     }
@@ -200,7 +210,7 @@ impl App {
         let mut below: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
         for (i, r) in rows.iter().enumerate() {
             below.entry(up[i]).or_default().push(i);
-            if self.col == Col::Runs {
+            if matches!(self.col, Col::Runs | Col::Id) {
                 sum[i] = self.col.of(r);
                 continue;
             }
@@ -261,8 +271,30 @@ impl App {
         self.sort(all[(now + 1) % all.len()]);
     }
 
-    /// Whether the row under the cursor could be chosen or let go.
-    fn choose(&mut self) -> bool {
+    /// Chooses a program and all that is below it in the tree, or lets them go if all were chosen. What is locked stays out.
+    fn choose_family(&mut self, top: Key) {
+        let Some(name) = self.rows.iter().find(|r| r.key == top).map(|r| r.name.clone()) else {
+            return self.note = "It has ended.".into();
+        };
+        self.at = self.places().iter().position(|k| *k == top).unwrap_or(0);
+        let up: HashMap<i32, i32> = self.rows.iter().map(|r| (r.key.0, r.ppid)).collect();
+        let below = |r: &&Row| std::iter::successors(Some(r.key.0), |p| up.get(p).copied().filter(|p| *p > 1)).take(50).any(|p| p == top.0);
+        let all: Vec<(Key, bool)> = self.rows.iter().filter(below).map(|r| (r.key, r.lock.is_none())).collect();
+        let free: HashSet<Key> = all.iter().filter(|a| a.1).map(|a| a.0).collect();
+        if free.iter().all(|k| self.chosen.contains(k)) {
+            self.chosen.retain(|k| !free.contains(k));
+            return self.note = format!("{name} and all that it started are let go.");
+        }
+        let locked = match all.len() - free.len() {
+            0 => String::new(),
+            n => format!(" {n} below it can't be chosen."),
+        };
+        self.note = format!("{name} is chosen with all that it started: {} in all.{locked}", free.len());
+        self.chosen.extend(free);
+    }
+
+    /// Whether the row under the cursor could be chosen or let go. With `all` also what it started: that needs the tree, where each has a row.
+    fn choose(&mut self, all: bool) -> bool {
         let Some(r) = self.shown().get(self.at).map(|i| &self.rows[*i]) else { return false };
         if self.moved.is_some_and(|m| m.elapsed() < JUST) {
             self.note = "The rows had just changed places, so nothing was chosen. Once more.".into();
@@ -272,7 +304,11 @@ impl App {
             self.note = format!("{} can't be chosen. {why}", r.name);
         } else {
             let k = r.key;
-            if !self.chosen.remove(&k) {
+            if all {
+                // Without the search, or some of them would be chosen and not be seen.
+                self.find.clear();
+                (self.family, self.tree, self.tree_asked) = (Some(k), true, true);
+            } else if !self.chosen.remove(&k) {
                 self.chosen.insert(k);
             }
             return true;
@@ -344,7 +380,8 @@ impl App {
                 self.chosen.clear();
                 (self.at, self.top) = (0, 0);
             }
-            Press::Char(' ') => self.at += usize::from(self.choose()),
+            Press::Char(' ') => self.at += usize::from(self.choose(false)),
+            Press::Char('a') => drop(self.choose(true)),
             Press::Char('x' | 'f') => self.ending = Some(p == Press::Char('f')),
             Press::Char('q') => self.quit = true,
             Press::Enter => self.open = self.shown().get(self.at).map(|i| self.rows[*i].key),
@@ -359,7 +396,7 @@ impl App {
                     }
                 } else if y >= head && y < head + draw::room(self.size.1) && self.top + y - head < self.shown().len() {
                     self.at = self.top + y - head;
-                    self.choose();
+                    self.choose(false);
                 }
             }
             _ => {}
@@ -381,6 +418,7 @@ mod tests {
             session: String::new(),
             piece: String::new(),
             cores: 0.0,
+            unknown: false,
             mem,
             disk: 0.0,
             age: 0,
@@ -483,6 +521,47 @@ mod tests {
         ]);
         let depth: Vec<usize> = a.rows.iter().map(|r| r.depth).collect();
         assert_eq!((names(&a), depth), (vec!["small", "child", "kid", "large"], vec![0, 1, 1, 0]));
+    }
+
+    #[test]
+    fn a_chooses_a_program_with_all_that_it_started_and_lets_them_go_again() {
+        let all = || {
+            let mut l = vec![row(2, "other", 99, 1, Kind::Yours), row(3, "top", 50, 1, Kind::Yours), row(4, "child", 9, 3, Kind::Yours)];
+            l.extend([row(5, "grandchild", 2, 4, Kind::Yours), row(6, "locked", 1, 4, Kind::Ph), row(7, "beside", 1, 1, Kind::Yours)]);
+            l
+        };
+        let mut a = app(all());
+        "/top".chars().for_each(|c| a.press(Press::Char(c)));
+        a.press(Press::Enter);
+        a.press(Press::Char('a'));
+        // Nothing is chosen before the tree is there, in which each of them has a row.
+        assert!(a.chosen.is_empty() && a.tree && a.tree_asked && a.find.is_empty());
+        a.update(all());
+        assert_eq!(a.chosen, HashSet::from([(3, 1), (4, 1), (5, 1)]));
+        assert!(a.note.contains("3 in all. 1 below it can't"), "{}", a.note);
+        assert_eq!((names(&a)[a.at], a.shown().len()), ("top", 6));
+        a.moved = None;
+        a.press(Press::Char('a'));
+        a.update(all());
+        assert!(a.chosen.is_empty() && a.note.contains("let go"));
+        // What is locked itself takes nothing with it, and one that has ended meanwhile neither.
+        a.moved = None;
+        a.at = names(&a).iter().position(|n| *n == "locked").unwrap();
+        a.press(Press::Char('a'));
+        assert!(a.family.is_none() && a.note.contains("can't be chosen"));
+        a.at = names(&a).iter().position(|n| *n == "top").unwrap();
+        a.press(Press::Char('a'));
+        a.update(all().split_off(2));
+        assert!(a.chosen.is_empty() && a.note.contains("ended"));
+    }
+
+    #[test]
+    fn the_number_of_a_program_is_a_column_to_sort_by() {
+        let mut a = app(some([1, 3, 2]));
+        a.sort(Col::Id);
+        assert_eq!(names(&a), ["c", "b", "a"]);
+        a.sort(Col::Id);
+        assert_eq!(names(&a), ["a", "b", "c"]);
     }
 
     #[test]

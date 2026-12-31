@@ -45,6 +45,10 @@ impl Target {
     }
 
     fn label(&self) -> String {
+        format!("{}  {}", self.key.0, self.named())
+    }
+
+    fn named(&self) -> String {
         fn short(s: &str) -> String {
             let mut chars = s.chars().filter(|c| !c.is_control()).map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' });
             let mut out: String = chars.by_ref().take(14).collect();
@@ -57,7 +61,7 @@ impl Target {
             out
         }
         // No space stays in a name, or it could look like the field of the session.
-        format!("{}  {}  session {}", self.key.0, short(&self.name).replace(' ', "_"), short(&self.session))
+        format!("{}  session {}", short(&self.name).replace(' ', "_"), short(&self.session))
     }
 
     fn warning(&self) -> String {
@@ -67,6 +71,43 @@ impl Target {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// Many programs in few lines: those with the same words have them once, and each still has its number.
+fn together(targets: &[Target], width: usize) -> Vec<String> {
+    let mut groups: Vec<(String, Vec<&Target>)> = Vec::new();
+    for t in targets {
+        let window = if t.window { "a window of ph runs in it and may close" } else { "" };
+        let more = if t.more > 0 { "other programs in its row get no signal" } else { "" };
+        let says = [t.named(), t.warning(), window.into(), more.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        match groups.iter_mut().find(|g| g.0 == says) {
+            Some(g) => g.1.push(t),
+            None => groups.push((says, vec![t])),
+        }
+    }
+    let mut lines = Vec::new();
+    for (says, all) in groups {
+        let mut says = says.lines();
+        lines.push(format!("{} x {}", all.len(), says.next().unwrap_or_default()));
+        lines.extend(says.map(|s| format!("  {s}")));
+        let mut line = String::from(" ");
+        for t in all {
+            let number = format!(" {}", t.key.0);
+            if line.len() + number.len() > width {
+                lines.push(std::mem::replace(&mut line, " ".into()));
+            }
+            line += &number;
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// What ph shows of the question, and by which phtop knows it again.
+fn message(verb: &str, targets: &[Target], stamp: u128) -> Result<String, &'static str> {
+    let each = targets.iter().map(Target::label).collect::<Vec<_>>().join(", ");
+    let whole = |s: String| Some(format!("{verb} {s}? [{stamp}]")).filter(|m| m.len() <= 2048);
+    whole(each).or_else(|| whole(together(targets, usize::MAX).join(" "))).ok_or("Too many programs for one question.")
 }
 
 fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<String>, &'static str> {
@@ -79,6 +120,10 @@ fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<St
         };
         let window = if t.window { "a window of ph runs in it and may close" } else { "" };
         lines.extend([t.label(), more, t.warning(), window.into()].into_iter().filter(|l| !l.is_empty()));
+    }
+    if lines.len() + 3 > size.1 {
+        lines.truncate(1);
+        lines.extend(together(targets, size.0.saturating_sub(5)));
     }
     lines.push("Type 0000 to confirm. Any other key cancels.".into());
     if size.0 < 60 || lines.len() + 2 > size.1 || lines.iter().any(|l| l.len() + 4 >= size.0) {
@@ -166,6 +211,12 @@ impl Ending {
             };
             lines.push(format!("{state}  {}", t.label()));
         }
+        if lines.len() + 5 > app.size.1 {
+            // The box has no room for all, and those that didn't end count more.
+            let all = lines.len();
+            lines.retain(|l| !l.starts_with("ended  "));
+            lines.insert(1, format!("{} ended", all - lines.len()));
+        }
         if !self.survivors.is_empty() {
             lines.push("f asks to force the survivors to end.".into());
         }
@@ -207,10 +258,7 @@ impl Ending {
         let lines = lines(&targets, app.size, force)?;
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_| "Clock unavailable.")?.as_nanos();
         let verb = if force { "Force" } else { "End" };
-        let msg = format!("{verb} {}? [{stamp}]", targets.iter().map(Target::label).collect::<Vec<_>>().join(", "));
-        if msg.len() > 2048 {
-            return Err("Too many programs for one question.");
-        }
+        let msg = message(verb, &targets, stamp)?;
         let _report = question::confirm(&pane, &msg, |code| screen(lines, code))?;
         let mut result = Vec::new();
         let signal = if force { libc::SIGKILL } else { libc::SIGTERM };
@@ -381,8 +429,40 @@ mod tests {
             assert_eq!((l[1].as_str(), l[2].as_str()), ("99999  XXXXXXXXXXXXXX~  session XXXXXXXXXXXXXX~", says));
             assert_eq!((l[3].as_str(), l[4].as_str()), (long.warning().as_str(), "a window of ph runs in it and may close"));
         }
-        assert!(lines(&[t.clone(), t.clone()], (110, 7), false).is_err());
+        assert!(lines(&[t.clone(), t.clone()], (110, 6), false).is_err());
         assert!(lines(&[t], (60, 10), false).is_err());
+    }
+
+    #[test]
+    fn many_programs_fit_into_one_question_and_each_keeps_its_number() {
+        let mut all: Vec<Target> = (1000..1040).map(|n| Target { key: (n, 17), name: "tab".into(), ..target() }).collect();
+        all.push(Target { key: (999, 5), name: "browser".into(), window: true, ..target() });
+        let l = lines(&all, (80, 20), false).unwrap();
+        assert!(l.len() < 12 && l.iter().any(|l| l == "40 x tab  session sample") && l.iter().any(|l| l == "1 x browser  session sample"), "{l:?}");
+        assert!(l.iter().any(|l| l.contains("a window of ph runs in it")));
+        let numbers: Vec<i32> =
+            l[1..l.len() - 1].iter().filter(|l| l.starts_with("  ")).flat_map(|l| l.split_whitespace()).filter_map(|n| n.parse().ok()).collect();
+        assert_eq!(numbers, (1000..1040).chain([999]).collect::<Vec<_>>());
+        // Those with other words stand apart, and few programs are named one by one as before.
+        let other = [all[0].clone(), Target { others: "others may still use it", ..all[1].clone() }];
+        assert_eq!(together(&other, 70).iter().filter(|l| l.starts_with("1 x tab")).count(), 2);
+        assert!(lines(&all[..2], (80, 20), false).unwrap()[1].starts_with("1000  tab"));
+        for n in [2, 41] {
+            let m = message("End", &all[..n], 7).unwrap();
+            assert!(m.len() <= 2048 && m.ends_with("[7]") && all[..n].iter().all(|t| m.contains(&t.key.0.to_string())));
+        }
+        let many: Vec<Target> = (10000..11000).map(|n| Target { key: (n, 17), ..target() }).collect();
+        assert!(message("End", &many, 7).is_err() && lines(&many, (80, 20), false).is_err());
+    }
+
+    #[test]
+    fn of_many_results_those_that_stayed_are_named() {
+        let batch = (100..140).map(|pid| (Target { key: (pid, 10), ..target() }, true)).collect();
+        let mut ending = Ending { pending: Some((Instant::now(), batch)), survivors: vec![] };
+        let mut app = App::new();
+        ending.finish_with(&mut app, |(pid, _)| Some(pid == 120));
+        assert_eq!(app.results.len(), 4);
+        assert!(app.results[1] == "39 ended" && app.results[2].starts_with("stayed  120"), "{:?}", app.results);
     }
 
     #[test]

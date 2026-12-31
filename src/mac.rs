@@ -33,6 +33,9 @@ pub struct Proc {
     /// Seconds of the processor, with the children that it has waited for.
     pub cpu: f64,
     pub cores: f64,
+    /// Nobody knows its cores yet: that takes 2 looks, and for a program of somebody else 2 times ps.
+    pub unknown: bool,
+    /// What it holds, also compressed.
     pub mem: u64,
     /// Bytes a second, read and written.
     pub disk: f64,
@@ -51,6 +54,7 @@ impl Proc {
 pub struct Said {
     pub age: u64,
     pub cpu: f64,
+    /// By ps only the part that isn't compressed, until top has said it.
     pub mem: u64,
 }
 
@@ -69,7 +73,7 @@ pub struct Looks {
     before: HashMap<Key, Before>,
     at: Option<Instant>,
     homes: HashMap<Key, (Exe, Home)>,
-    others: HashMap<i32, (f64, f64)>, // processor time and cores, from one ps to the next
+    others: HashMap<i32, (f64, Option<f64>)>, // processor time and cores, from one ps to the next
     said_at: Option<Instant>,
 }
 
@@ -175,7 +179,7 @@ impl Looks {
                 .iter()
                 .map(|(pid, s)| {
                     let old = self.others.get(pid).filter(|o| dt > 0.0 && o.0 <= s.cpu);
-                    (*pid, (s.cpu, old.map_or(0.0, |o| (s.cpu - o.0) / dt)))
+                    (*pid, (s.cpu, old.map(|o| (s.cpu - o.0) / dt)))
                 })
                 .collect();
             self.said_at = said_at;
@@ -186,7 +190,7 @@ impl Looks {
             let (mut p, mut exe) = (Proc { pid, ..Default::default() }, Exe::default());
             if let Some(b) = info::<libc::proc_bsdinfo>(pid, libc::PROC_PIDTBSDINFO) {
                 let Some(u) = usage(pid) else { continue }; // it has ended, and nobody has waited for it yet
-                (p.mine, exe) = (true, u.ri_uuid);
+                (p.mine, exe, p.unknown) = (true, u.ri_uuid, passed <= 0.0);
                 (p.ppid, p.pgid, p.start) = (b.pbi_ppid as i32, b.pbi_pgid as i32, b.pbi_start_tvsec * 1_000_000 + b.pbi_start_tvusec);
                 p.age = clock.saturating_sub(b.pbi_start_tvsec);
                 p.cpu = (u.ri_user_time + u.ri_system_time + u.ri_child_user_time + u.ri_child_system_time) as f64 * tick;
@@ -205,9 +209,11 @@ impl Looks {
             } else if let Some(b) = info::<libc::proc_bsdshortinfo>(pid, libc::PROC_PIDT_SHORTBSDINFO) {
                 (p.ppid, p.pgid) = (b.pbsi_ppid as i32, b.pbsi_pgid as i32);
                 p.name = text(&b.pbsi_comm);
+                p.unknown = true;
                 if let Some(w) = word {
                     (p.age, p.mem) = (w.age + said_at.map_or(0, |a| a.elapsed().as_secs()), w.mem);
-                    p.cores = self.others.get(&pid).map_or(0.0, |o| o.1);
+                    let cores = self.others.get(&pid).and_then(|o| o.1);
+                    (p.cores, p.unknown) = (cores.unwrap_or(0.0), cores.is_none());
                 }
             } else {
                 continue;
@@ -251,6 +257,8 @@ pub struct Machine {
     ticks: [u32; 4],
     pub load: f64,
     pub used: f64,
+    /// What the compressed memory takes, a part of what is used.
+    pub compressed: f64,
     pub memory: f64,
     pub swap: f64,
     pub swap_total: f64,
@@ -272,7 +280,7 @@ pub fn machine(before: &Machine) -> Machine {
     let swap = sysctl::<libc::xsw_usage>(c"vm.swapusage");
     // SAFETY: plain structs, with the length that belongs to them.
     #[allow(deprecated)]
-    let (load, pages, ticks) = unsafe {
+    let (load, pages, packed, ticks) = unsafe {
         let mut load = [0f64; 3];
         libc::getloadavg(load.as_mut_ptr(), 3);
         let (mut v, mut n): (libc::vm_statistics64, _) = (zeroed(), libc::HOST_VM_INFO64_COUNT);
@@ -281,7 +289,8 @@ pub fn machine(before: &Machine) -> Machine {
         let pages = v.internal_page_count.saturating_sub(v.purgeable_count) as f64 + v.wire_count as f64 + v.compressor_page_count as f64;
         let (mut c, mut n): (libc::host_cpu_load_info, _) = (zeroed(), libc::HOST_CPU_LOAD_INFO_COUNT);
         libc::host_statistics64(*HOST.get_or_init(|| libc::mach_host_self()), libc::HOST_CPU_LOAD_INFO, (&raw mut c).cast(), &mut n);
-        (load[0], pages * libc::sysconf(libc::_SC_PAGESIZE) as f64, c.cpu_ticks)
+        let page = libc::sysconf(libc::_SC_PAGESIZE) as f64;
+        (load[0], pages * page, v.compressor_page_count as f64 * page, c.cpu_ticks)
     };
     let cores = sysctl::<i32>(c"hw.logicalcpu").unwrap_or(1) as f64;
     let new: Vec<f64> = ticks.iter().zip(before.ticks).map(|(a, b)| a.wrapping_sub(b) as f64).collect();
@@ -292,6 +301,7 @@ pub fn machine(before: &Machine) -> Machine {
         ticks,
         load,
         used: pages / GB,
+        compressed: packed / GB,
         memory: sysctl::<u64>(c"hw.memsize").unwrap_or(0) as f64 / GB,
         swap: swap.map_or(0.0, |s| s.xsu_used as f64 / GB),
         swap_total: swap.map_or(0.0, |s| s.xsu_total as f64 / GB),
@@ -313,6 +323,19 @@ mod tests {
         assert_eq!(home_of(Some(&([3; 16], none)), [3; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
         assert_eq!(home_of(Some(&known), [2; 16], || "/x/shipped/floor/target/board".into()), Home::Floor);
         assert_eq!(home_of(Some(&known), [1; 16], || panic!("the path is asked once for each file")), Home::Other);
+    }
+
+    #[test]
+    fn the_cores_of_a_program_of_somebody_else_are_unknown_until_the_second_ps() {
+        let mut looks = Looks::default();
+        let first = Instant::now();
+        let said = |cpu| HashMap::from([(1, Said { age: 100, cpu, mem: 5 })]); // launchd, which is never ours
+        let mut one = |cpu, at| {
+            let p = looks.look(&said(cpu), Some(at)).into_iter().find(|p| p.pid == 1).unwrap();
+            (p.mine, p.unknown, p.cores, p.mem)
+        };
+        assert_eq!(one(10.0, first), (false, true, 0.0, 5));
+        assert_eq!(one(12.0, first + std::time::Duration::from_secs(4)), (false, false, 0.5, 5));
     }
 
     #[test]

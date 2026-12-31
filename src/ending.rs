@@ -75,21 +75,21 @@ impl Target {
 
 /// Many programs in few lines: those with the same words have them once, and each still has its number.
 fn together(targets: &[Target], width: usize) -> Vec<String> {
-    let mut groups: Vec<(String, Vec<&Target>)> = Vec::new();
+    let mut groups: Vec<(Vec<String>, Vec<&Target>)> = Vec::new();
     for t in targets {
         let window = if t.window { "a window of ph runs in it and may close" } else { "" };
         let more = if t.more > 0 { "other programs in its row get no signal" } else { "" };
-        let says = [t.named(), t.warning(), window.into(), more.into()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
-        match groups.iter_mut().find(|g| g.0 == says) {
+        let says: Vec<String> = [t.named(), t.warning(), window.into(), more.into()].into_iter().filter(|s| !s.is_empty()).collect();
+        // By the whole name, which the line may cut.
+        match groups.iter_mut().find(|(s, all)| *s == says && (&all[0].name, &all[0].session) == (&t.name, &t.session)) {
             Some(g) => g.1.push(t),
             None => groups.push((says, vec![t])),
         }
     }
     let mut lines = Vec::new();
     for (says, all) in groups {
-        let mut says = says.lines();
-        lines.push(format!("{} x {}", all.len(), says.next().unwrap_or_default()));
-        lines.extend(says.map(|s| format!("  {s}")));
+        lines.push(format!("{} x {}", all.len(), says[0]));
+        lines.extend(says[1..].iter().map(|s| format!("  {s}")));
         let mut line = String::from(" ");
         for t in all {
             let number = format!(" {}", t.key.0);
@@ -107,7 +107,7 @@ fn together(targets: &[Target], width: usize) -> Vec<String> {
 fn message(verb: &str, targets: &[Target], stamp: u128) -> Result<String, &'static str> {
     let each = targets.iter().map(Target::label).collect::<Vec<_>>().join(", ");
     let whole = |s: String| Some(format!("{verb} {s}? [{stamp}]")).filter(|m| m.len() <= 2048);
-    whole(each).or_else(|| whole(together(targets, usize::MAX).join(" "))).ok_or("Too many programs for one question.")
+    whole(each).or_else(|| whole(together(targets, usize::MAX).join("; "))).ok_or("Too many programs for one question.")
 }
 
 fn lines(targets: &[Target], size: (usize, usize), force: bool) -> Result<Vec<String>, &'static str> {
@@ -216,6 +216,12 @@ impl Ending {
             let all = lines.len();
             lines.retain(|l| !l.starts_with("ended  "));
             lines.insert(1, format!("{} ended", all - lines.len()));
+            let room = app.size.1.saturating_sub(5).max(2);
+            if lines.len() > room {
+                let more = lines.len() - room;
+                lines.truncate(room);
+                lines.push(format!("and {more} more that didn't end or are unknown"));
+            }
         }
         if !self.survivors.is_empty() {
             lines.push("f asks to force the survivors to end.".into());
@@ -447,9 +453,17 @@ mod tests {
         let other = [all[0].clone(), Target { others: "others may still use it", ..all[1].clone() }];
         assert_eq!(together(&other, 70).iter().filter(|l| l.starts_with("1 x tab")).count(), 2);
         assert!(lines(&all[..2], (80, 20), false).unwrap()[1].starts_with("1000  tab"));
-        for n in [2, 41] {
-            let m = message("End", &all[..n], 7).unwrap();
-            assert!(m.len() <= 2048 && m.ends_with("[7]") && all[..n].iter().all(|t| m.contains(&t.key.0.to_string())));
+        let more = [Target { more: 3, ..all[0].clone() }, all[1].clone()];
+        assert_eq!(
+            together(&more, 70),
+            ["1 x tab  session sample", "  other programs in its row get no signal", "  1000", "1 x tab  session sample", "  1001"]
+        );
+        let alike = ["a name that is cut one", "a name that is cut two"].map(|n| Target { name: n.into(), ..target() });
+        assert_eq!(together(&alike, 70).iter().filter(|l| l.starts_with("1 x a_name")).count(), 2);
+        let hundred: Vec<Target> = (2000..2100).map(|n| Target { key: (n, 17), name: "tab".into(), ..target() }).collect();
+        for these in [&all[..2], &all[..], &hundred[..]] {
+            let m = message("End", these, 7).unwrap();
+            assert!(m.len() <= 2048 && m.ends_with("[7]") && these.iter().all(|t| m.contains(&t.key.0.to_string())));
         }
         let many: Vec<Target> = (10000..11000).map(|n| Target { key: (n, 17), ..target() }).collect();
         assert!(message("End", &many, 7).is_err() && lines(&many, (80, 20), false).is_err());
@@ -463,6 +477,13 @@ mod tests {
         ending.finish_with(&mut app, |(pid, _)| Some(pid == 120));
         assert_eq!(app.results.len(), 4);
         assert!(app.results[1] == "39 ended" && app.results[2].starts_with("stayed  120"), "{:?}", app.results);
+        // More than the box has room for: it says how many, and how to go on.
+        let batch = (100..140).map(|pid| (Target { key: (pid, 10), ..target() }, true)).collect();
+        ending.pending = Some((Instant::now(), batch));
+        ending.finish_with(&mut app, |_| Some(true));
+        let l = &app.results;
+        assert!(l.len() <= app.size.1 - 2 && l[l.len() - 2].starts_with("and 23 more") && l[l.len() - 1].starts_with("f asks"), "{l:?}");
+        assert_eq!(ending.survivors.len(), 40);
     }
 
     #[test]

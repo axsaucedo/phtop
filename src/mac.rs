@@ -178,7 +178,7 @@ impl Looks {
             self.others = said
                 .iter()
                 .map(|(pid, s)| {
-                    let old = self.others.get(pid).filter(|o| dt > 0.0 && o.0 <= s.cpu);
+                    let old = self.others.get(pid).filter(|o| dt > 0.0 && o.0 <= s.cpu && s.age as f64 >= dt);
                     (*pid, (s.cpu, old.map(|o| (s.cpu - o.0) / dt)))
                 })
                 .collect();
@@ -329,13 +329,22 @@ mod tests {
     fn the_cores_of_a_program_of_somebody_else_are_unknown_until_the_second_ps() {
         let mut looks = Looks::default();
         let first = Instant::now();
-        let said = |cpu| HashMap::from([(1, Said { age: 100, cpu, mem: 5 })]); // launchd, which is never ours
-        let mut one = |cpu, at| {
-            let p = looks.look(&said(cpu), Some(at)).into_iter().find(|p| p.pid == 1).unwrap();
+        let said = |cpu, age| HashMap::from([(1, Said { age, cpu, mem: 5 })]); // launchd, which is never ours
+        let mut one = |cpu, age, at| {
+            let p = looks.look(&said(cpu, age), Some(at)).into_iter().find(|p| p.pid == 1).unwrap();
             (p.mine, p.unknown, p.cores, p.mem)
         };
-        assert_eq!(one(10.0, first), (false, true, 0.0, 5));
-        assert_eq!(one(12.0, first + std::time::Duration::from_secs(4)), (false, false, 0.5, 5));
+        assert_eq!(one(10.0, 100, first), (false, true, 0.0, 5));
+        assert_eq!(one(12.0, 104, first + std::time::Duration::from_secs(4)), (false, false, 0.5, 5));
+        // It began after the last ps, so it is another program with the same number.
+        assert_eq!(one(13.0, 2, first + std::time::Duration::from_secs(8)), (false, true, 0.0, 5));
+    }
+
+    #[test]
+    fn the_cores_of_our_own_programs_are_unknown_in_the_first_look_only() {
+        let (mut looks, me) = (Looks::default(), std::process::id() as i32);
+        let mut one = || looks.look(&HashMap::new(), None).into_iter().find(|p| p.pid == me).unwrap().unknown;
+        assert_eq!((one(), one()), (true, false));
     }
 
     #[test]

@@ -281,6 +281,9 @@ impl App {
         let below = |r: &&Row| std::iter::successors(Some(r.key.0), |p| up.get(p).copied().filter(|p| *p > 1)).take(50).any(|p| p == top.0);
         let all: Vec<(Key, bool)> = self.rows.iter().filter(below).map(|r| (r.key, r.lock.is_none())).collect();
         let free: HashSet<Key> = all.iter().filter(|a| a.1).map(|a| a.0).collect();
+        if !free.contains(&top) {
+            return self.note = format!("{name} can't be chosen now, so nothing was.");
+        }
         if free.iter().all(|k| self.chosen.contains(k)) {
             self.chosen.retain(|k| !free.contains(k));
             return self.note = format!("{name} and all that it started are let go.");
@@ -333,6 +336,9 @@ impl App {
     fn act(&mut self, p: Press) {
         if p == Press::Quit {
             return self.quit = true;
+        }
+        if self.family.is_some() {
+            return; // the tree isn't there yet, and this key was meant for it
         }
         if !self.results.is_empty() {
             self.results.clear();
@@ -536,6 +542,10 @@ mod tests {
         a.press(Press::Char('a'));
         // Nothing is chosen before the tree is there, in which each of them has a row.
         assert!(a.chosen.is_empty() && a.tree && a.tree_asked && a.find.is_empty());
+        // Keys of the same read come before the tree, and would act on the first row of the table.
+        a.press(Press::Char(' '));
+        a.press(Press::Escape);
+        assert!(a.chosen.is_empty() && a.family.is_some());
         a.update(all());
         assert_eq!(a.chosen, HashSet::from([(3, 1), (4, 1), (5, 1)]));
         assert!(a.note.contains("3 in all. 1 below it can't"), "{}", a.note);
@@ -553,6 +563,13 @@ mod tests {
         a.press(Press::Char('a'));
         a.update(all().split_off(2));
         assert!(a.chosen.is_empty() && a.note.contains("ended"));
+        a.moved = None;
+        a.at = names(&a).iter().position(|n| *n == "child").unwrap();
+        a.press(Press::Char('a'));
+        let mut new = all();
+        new[2].lock = Some("In doubt.");
+        a.update(new);
+        assert!(a.chosen.is_empty() && a.note.contains("so nothing was"));
     }
 
     #[test]

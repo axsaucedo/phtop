@@ -239,9 +239,10 @@ impl Slow {
 
     /// ps says only what isn't compressed, which can be a tenth of it, and top says all. It takes a third of a second.
     pub fn weigh(&mut self) {
+        let at = Instant::now();
         let held = weights(&out("/usr/bin/top", &["-l", "1", "-n", "9999", "-stats", "pid,mem"]).unwrap_or_default());
         if !held.is_empty() {
-            self.held = Some((held, Instant::now()));
+            self.held = Some((held, at));
             self.hold();
         }
     }
@@ -250,7 +251,7 @@ impl Slow {
         let Some((held, at)) = &self.held else { return };
         for (pid, s) in &mut self.said {
             // One that began after top had looked is another program with the same number.
-            if let Some(m) = held.get(pid).filter(|_| s.age >= at.elapsed().as_secs()) {
+            if let Some(m) = held.get(pid).filter(|_| s.age > at.elapsed().as_secs()) {
                 s.mem = *m;
             }
         }
@@ -730,7 +731,7 @@ mod tests {
         assert_eq!((all.len(), all[&418], all[&7], all[&8]), (3, 8273 * 1024, 29 << 30, 346 << 20));
         let said = |age| Said { age, cpu: 0.0, mem: 5 };
         let ago = Instant::now() - std::time::Duration::from_secs(20);
-        let mut slow = Slow { said: HashMap::from([(7, said(500)), (8, said(3)), (10, said(500))]), held: Some((all, ago)), ..Default::default() };
+        let mut slow = Slow { said: HashMap::from([(7, said(500)), (8, said(20)), (10, said(500))]), held: Some((all, ago)), ..Default::default() };
         slow.hold();
         assert_eq!((slow.said[&7].mem, slow.said[&8].mem, slow.said[&10].mem), (29 << 30, 5, 5));
     }

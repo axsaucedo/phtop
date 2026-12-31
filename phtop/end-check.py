@@ -95,13 +95,18 @@ def children(root, folder, names):
     return found
 
 
+def copies(parent, path):
+    out = subprocess.run(["/bin/ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    return [pid for pid, up in (map(int, line.split()) for line in out.splitlines()) if up == parent and executable(pid) == path]
+
+
 def check(folder, ph_source):
     ph = Path(shutil.copy(ph_source / "target/release/ph", folder / "ph"))
     floor = ph_source / "target/tools/release/phfake"
     assert floor.is_file()
     names = ["one", "two", "three", "four", "five"]
     agent = "codex-stand-in"  # by the beginning of its name phtop takes it for an agent
-    for name in ["fixtures", *names, agent]:
+    for name in ["fixtures", *names, agent, "tab"]:
         shutil.copy(ROOT / "target/release/examples/stand-in", folder / name)
     sock = str(folder / "s")
     assert len(os.fsencode(sock)) <= 103
@@ -128,7 +133,7 @@ def check(folder, ph_source):
     with adopted([ph, "daemon", sock, folder / "layout.json", folder / "log"], env, folder) as daemon:
         print(f"the private ph is program {daemon}: end it by this number if the check is killed", flush=True)
         until("private socket", lambda: Path(sock).is_socket())
-        with adopted([folder / "fixtures", "one", "two", "three/later/" + agent, "four", "five/stay"], env, folder) as root:
+        with adopted([folder / "fixtures", "one/many/40", "two", "three/later/" + agent, "four", "five/stay"], env, folder) as root:
             try:
                 pids = until("five direct children", lambda: (p if len(p := children(root, folder, names)) == 5 else None))
 
@@ -244,6 +249,7 @@ def check(folder, ph_source):
                     until("changed program skipped", lambda: re.search(rf"skipped\s+{pids['three']}\b", read()))
                     assert living() == {"one", "three"} and children(pids["three"], folder, [agent])
                     keys(" ")
+                    keys("\x1b")  # it is still chosen
 
                     # With a the program and what it started are chosen at once, named in 1 question and ended, and nothing beside them.
                     pids.update(children(pids["three"], folder, [agent]))
@@ -257,10 +263,33 @@ def check(folder, ph_source):
                     until("the family has ended", lambda: all(re.search(rf"ended\s+{pids[n]}\b", read()) for n in ("three", agent)))
                     assert living() == {"one"}
                     keys(" ")
+
+                    # As a browser: 41 programs in 1 question, each with its number.
+                    tabs = copies(pids["one"], folder / "tab")
+                    assert len(tabs) == 40
+                    keys("/" + "\x7f" * 12 + str(pids["one"]) + "\r")
+                    until("the row of the browser", lambda: any("one" in line and "·" in line for line in read().splitlines()))
+                    time.sleep(0.65)
+                    keys("a")
+                    until("all 41 are chosen", lambda: "41 in all" in read())
+                    keys("x")
+                    code = until("the short question", lambda: re.search(r"Type (\d{4}) to confirm", read()))[1]
+                    text = read()
+                    assert "40 x tab" in text and "1 x one" in text, text
+                    numbers = {int(n) for line in text.splitlines() if re.fullmatch(r"[|\s\d]+", line) for n in re.findall(r"\d+", line)}
+                    assert numbers == {*tabs, pids["one"]}, text
+                    keys(code)
+                    began = time.time()
+                    until("all 41 have ended", lambda: "41 ended" in read(), 90)
+                    print(f"41 programs got their signals in {time.time() - began - 3:.1f} seconds, each with its own look", flush=True)
+                    assert living() == set() and not copies(pids["one"], folder / "tab") and executable(root) == folder / "fixtures"
+                    keys(" ")
                     keys("q")
                     # The signals went to the chosen ones and not to the program that started them.
                     assert executable(root) == folder / "fixtures"
             finally:
+                for pid in copies(children(root, folder, names).get("one"), folder / "tab"):
+                    os.kill(pid, signal.SIGKILL)
                 # The agent first, since without its parent it isn't found any more.
                 for parent in [*children(root, folder, names).values(), root]:
                     for name, pid in children(parent, folder, [*names, agent]).items():

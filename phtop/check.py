@@ -264,10 +264,10 @@ if PART == "--quick":
         [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(n)]
         text = open(calm).read()
         os.remove(calm)
-        return text.split()[:2]
+        return text.split()[:2] + [w for w in text.split() if w == "+suite"]
 
 
-    ok("in the first 5 minutes nothing may begin, after them 1 at a time", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["120", "1"]], [words_of_calm(5), words_of_calm(6)])
+    ok("in the first 5 minutes nothing may begin, after them 1 at a time", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["120", "1", "+suite"]], [words_of_calm(5), words_of_calm(6)])
 
     # It says who holds the memory, also a program of macOS for which the rows count too little
     with open(X + "/top", "w") as h:

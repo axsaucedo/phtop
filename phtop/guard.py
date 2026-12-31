@@ -156,7 +156,7 @@ def hold(until, long=False):
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
-            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {'+suite ' if long else ''}{MARK}\n")  # with +suite the 1 run may be a whole suite, alone
         if now == "anew" and look() in ("anew", "holds"):
             os.replace(new, CALM)
         else:

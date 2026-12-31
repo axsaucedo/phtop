@@ -66,27 +66,20 @@ heard = lambda: open(HEARD).read().splitlines()
 calm = HEAVY + "/calm"
 
 if PART == "--quick":
-    # 0. Without ph heavy: what the phantom hears is so
+    # 0. A busy Mac wakes nobody: there is nothing to do about it
     tells = guard.Rules()
-    guard.act(tells, minute(pressure=2, load=200))
-    guard.act(tells, minute(load=200))
-    ok("it says that runs wait, also in the quiet minutes before it lets go", "lets new runs of ph heavy wait" in heard()[-1], heard())
-    with open(calm, "w") as h:
-        h.write("50 1 40 for a test\n")
-    tells = guard.Rules()
-    [guard.act(tells, minute(pressure=2, load=200)) for _ in range(2)]
-    ok("it doesn't say so when somebody else's calm stands", "runs of ph heavy wait" not in heard()[-1] and "somebody else" in heard()[-1], heard())
-    os.remove(calm)
+    did = [guard.act(tells, minute(load=500, connect=[5.0, 5.0])) for _ in range(20)]
+    ok("a high load and slow connections wake nobody", heard() == [] and did == [[]] * 20, (heard(), did))
 
     # What can't be written holds nobody up, and leaves nothing behind that would be taken for somebody else's
     real, guard.CALM = guard.CALM, X + "/not-there/calm"
     tells, before = guard.Rules(), len(heard())
     try:
-        [guard.act(tells, minute(pressure=2, load=200)) for _ in range(2)]
+        [guard.act(tells, minute(pressure=4)) for _ in range(2)]
     except OSError:
         pass
     guard.CALM = real
-    ok("a calm that can't be written doesn't keep the phantom from hearing of the load", len(heard()) == before + 1)
+    ok("a calm that can't be written doesn't keep the phantom from hearing that memory is critical", len(heard()) == before + 1 and "critical" in heard()[-1], heard()[before:])
     size = resource.getrlimit(resource.RLIMIT_FSIZE)
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, size[1]))  # as on a full disk: the file is made, and its words don't fit
     try:
@@ -101,7 +94,7 @@ if PART == "--quick":
     # The whole round, with made-up minutes: a number that fails and a disk that is full don't end it
     def round_of(n, data, held_gb):
         before, guard.DATA, guard.connect, guard.held_gb = len(heard()), data, lambda: [0.1, 0.1], held_gb
-        sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: (minute(load=200) for _ in range(n)))
+        sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: (minute(pressure=4) for _ in range(n)))
         try:
             guard.main()
         except OSError as e:
@@ -118,6 +111,7 @@ if PART == "--quick":
     os.makedirs(X + f"/data-full/guard-{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl")  # a folder of that name: nothing can be written there
     ok("without a place for its numbers it goes on", round_of(2, X + "/data-full", lambda: 1.0) == 1)
     guard.DATA, guard.connect, guard.held_gb = kept
+    guard.free()
     del sys.modules["measure"]
 
     # A program can write its whole command line where its name stands
@@ -178,6 +172,8 @@ if PART == "--quick":
     def blind_round(kinds):
         before, now, was = len(heard()), time.time(), (guard.DATA, guard.connect, guard.held_gb)
         guard.DATA, guard.connect, guard.held_gb = X + "/data-blind", lambda: [0.1, 0.1], lambda: 1.0
+        os.makedirs(guard.DATA, exist_ok=True)
+        guard.state(guard.fresh("on"), new=True)
         sys.modules["measure"] = types.SimpleNamespace(minutes=lambda: ({"t": now + 60 * i, "error": "IndexError"} if k == "x" else minute(t=now + 60 * i) for i, k in enumerate(kinds)))
         guard.main()
         sys.modules["measure"] = measure
@@ -185,8 +181,8 @@ if PART == "--quick":
         return heard()[before:]
 
 
-    said = [blind_round("xxxx.xxxx"), blind_round("x" * 5), blind_round("x" * 19), blind_round("x" * 20)]
-    ok("4 blind minutes are no news, the 5th is, and it is said again after 15", [len(s) for s in said] == [0, 1, 1, 2], said)
+    said = [blind_round("xxxx.xxxx"), blind_round("x" * 5), blind_round("x" * 125), blind_round("x" * 5 + "." + "x" * 5), blind_round("x" * 5 + "." * 60 + "x" * 5)]
+    ok("4 blind minutes are no news, the 5th is, once until it sees again and at most once an hour", [len(s) for s in said] == [0, 1, 1, 1, 2], said)
     ok("it names the error", said[1] and "has seen nothing for 5 minutes" in said[1][0] and "IndexError" in said[1][0], said[1])
     # Somebody else's calm is replaced once ph heavy counts it as over, and never before
     def beside(text, age):
@@ -220,21 +216,28 @@ if PART == "--quick":
 
     ok("a calm with over 5 minutes left isn't written anew", then(600, 1200) == (True, False))
     ok("one with less is", then(240, 600) == (True, True))
-    # A long hold is said after 5 minutes and then each hour, and goes on
-    def hours(n, before=""):
+    # A long hold is said after 5 minutes, once until the warning is over, and goes on
+    def hours(kinds, before=""):
         """The minutes in which the phantom hears of it, and its words."""
         if before:
             with open(calm, "w") as h:
                 h.write(before)
         said, start, tells = len(heard()), time.time(), guard.Rules()
-        at = [i for i in range(n) if "woke the phantom: hold" in guard.act(tells, minute(t=start + 60 * i, pressure=2))]
-        os.remove(calm)
+        at = [i for i, k in enumerate(kinds) if any(d.startswith("woke") for d in guard.act(tells, minute(t=start + 60 * i, pressure={"w": 2, "c": 4}.get(k, 1))))]
+        if os.path.exists(calm):
+            os.remove(calm)
         return at, heard()[said:]
 
 
-    at, said = hours(125)
-    ok("a hold is said after 5 minutes and an hour later", at == [5, 65] and len(said) == 2 and "for 5 minutes" in said[0] and "for 65 minutes" in said[1], (at, said))
-    ok("a calm of somebody else is no hold of the guard", hours(70, "50 1 40 for a person\n") == ([], []))
+    at, said = hours("w" * 125)
+    ok("a hold is said after 5 minutes, and not again", at == [5] and len(said) == 1 and "warned of memory for 5 minutes" in said[0], (at, said))
+    ok("a new warning within the hour is said when the hour is over, a later one after 5 minutes", [hours("w" * 7 + "..." + "w" * 60)[0], hours("w" * 7 + "." * 60 + "w" * 7)[0]] == [[5, 65], [5, 72]], [hours("w" * 7 + "..." + "w" * 60)[0], hours("w" * 7 + "." * 60 + "w" * 7)[0]])
+    ok("a warning of 4 minutes isn't said", hours("wwww...") == ([], []))
+    at, said = hours("c" * 70 + "w" * 5)
+    ok("critical is said at once, and then neither again nor as a hold", at == [0] and len(said) == 1 and "critical" in said[0], (at, said))
+    at, said = hours("w" * 7 + "c" * 70)
+    ok("critical after a hold is said too", at == [5, 7] and "critical" not in said[0] and "critical" in said[1], (at, said))
+    ok("a calm of somebody else is no hold of the guard", hours("w" * 70, "50 1 40 for a person\n") == ([], []))
     said, start, tells = len(heard()), time.time(), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(5)]
     with open(calm, "w") as h:
@@ -277,7 +280,7 @@ if PART == "--quick":
     who = {"app:big one": 1024, "app:small-one": 3072, "app:third": 512, "app:in-a-session": 100, "pane:shop": 2048}
     start, tells = time.time(), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=2, rows={k: {"mb": v, "cores": 0, "heavy": 0, "not_ours": int(k == "app:big one")} for k, v in who.items()})) for i in range(6)]
-    ok("a long hold names the largest programs, and gives none the size of one in a session", "After the first 5 minutes 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
+    ok("a long hold names the largest programs, and gives none the size of one in a session", "go 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
     ok("all of it is counted", guard.held_gb() == 15.9, guard.held_gb())
     guard.TOP = X + "/not-there"
     ok("without top it names what the rows know", guard.largest({"app:third": {"mb": 512}}) == [("third", 0.5)])
@@ -288,14 +291,14 @@ if PART == "--quick":
 
     # The whole program for some made-up minutes, in a folder of its own
     def whole(data, kinds, at=0):
-        """. a quiet minute, w a warning of macOS, l a high load, o a quiet one in which it is set to on. What the phantom heard, and the last line of numbers."""
+        """. a quiet minute, w a warning of macOS, c a critical one, o a quiet one in which it is set to on. What the phantom heard, and the last line of numbers."""
         before, now, was = len(heard()), time.time() + 60 * at, (guard.DATA, guard.connect, guard.held_gb)
         guard.DATA, guard.connect, guard.held_gb = data, lambda: [0.1, 0.1], lambda: 1.0
         def made_up():
             for i, k in enumerate(kinds):
                 if k == "o":
                     guard.state(guard.fresh("on"), new=True)
-                yield minute(t=now + 60 * i, own_seconds=0.5 * i, pressure=2 if k == "w" else 1, load=200 if k == "l" else 9)
+                yield minute(t=now + 60 * i, own_seconds=0.5 * i, pressure={"w": 2, "c": 4}.get(k, 1))
         sys.modules["measure"] = types.SimpleNamespace(minutes=made_up)
         try:
             guard.main()
@@ -319,16 +322,14 @@ if PART == "--quick":
     left = {f for f in os.listdir(D) if f.startswith(("guard-", "night-"))} - {day(0)}
     ok("its own numbers go after 14 days, and only those", left == stays, left ^ stays)
 
-    # The trial ends by itself: after 60 minutes, 3 messages or 15 minutes of holding. Then it is quiet, also after a restart
+    # The trial ends by itself: after 60 minutes or 15 minutes of holding. Then it is quiet, also after a restart
     D = X + "/data-60"
     said = whole(D, "." * 59)
     ok("in 59 quiet minutes it says nothing", said == [], said)
     said = whole(D, "." * 5, 59)
     ok("a restart goes on with the trial, and the 60th minute ends it with 1 message", len(said) == 1 and "over after 60 minutes" in said[0] and "macOS never warned" in said[0] and "wrote nothing to you" in said[0], said)
-    said = whole(D, "l" * 40 + "w" * 5, 64)
+    said = whole(D, "c" * 40 + "w" * 5, 64)
     ok("after it the guard is quiet and holds nothing, whatever happens", said == [] and not os.path.exists(calm), said)
-    said = whole(X + "/data-3", "l" * 50)
-    ok("3 messages end it", len(said) == 4 and "ended by 3 messages" in said[-1] and "(load)" in said[-1] and "32 minutes" in said[-1], said)
     said = whole(X + "/data-15", "." * 3 + "w" * 30)
     ok("15 minutes of holding end it, and let the runs go", len(said) == 2 and "for 5 minutes" in said[0] and "ended by 15 minutes of holding" in said[1] and "over after 18 minutes" in said[1] and not os.path.exists(calm), said)
     ok("it says what it cost", "0.8% of 1 core" in said[-1] if said else False, said)
@@ -337,12 +338,12 @@ if PART == "--quick":
     if hasattr(guard, "state"):
         D = X + "/data-set"
         put = lambda mode: subprocess.run([sys.executable, "-B", HERE + "/guard.py", "--set", mode], env={**os.environ, "GUARD_DATA": D}, timeout=10).returncode
-        ok("off, it only records", put("off") == 0 and whole(D, "lllwww") == [] and not os.path.exists(calm))
-        said = whole(D, "l" * 70) if put("on") == 0 else []
-        ok("on, it goes on without an end", len(said) == 5 and not any("trial" in x for x in said), said)
+        ok("off, it only records", put("off") == 0 and whole(D, "cccwww") == [] and not os.path.exists(calm))
+        said = whole(D, "w" * 70) if put("on") == 0 else []
+        ok("on, it goes on without an end", len(said) == 1 and "trial" not in said[0] and guard.holds(), said)
         with open(D + "/state.json", "w") as h:
             h.write('{"mode": ')
-        ok("a state that can't be read makes it quiet", whole(D, "lllwww") == [] and not os.path.exists(calm))
+        ok("a state that can't be read makes it quiet", whole(D, "cccwww") == [] and not os.path.exists(calm))
         D, kept_state = X + "/data-full-2", guard.state
         guard.state = lambda s=None, new=False: False if s else kept_state()
         said = whole(D, "." * 70)
@@ -438,28 +439,20 @@ if PART == "--hold":
     ok("and it was told why it waited", "the guard" in err and "short of memory" in err, err)
     ok("nobody was woken for that", heard() == [], heard())
 
-    # 2. A high load and slow connections wake the phantom, once
-    guard.act(rules, minute(load=150))
-    ok("1 minute over the limit wakes nobody", heard() == [])
-    guard.act(rules, minute(load=200, rows={"pane:shop": {"cores": 4.0, "heavy": 0, "mb": 900}, "pane:till": {"cores": 1.0, "heavy": 1.0, "mb": 900}}))
-    said = heard()
-    ok("the 2nd one does", len(said) == 1 and "the load is 200" in said[0], said)
-    ok("it names who isn't in ph heavy, and only that one", "shop 4.0 not through ph heavy" in said[0] and "till 1.0," not in said[0] and "till 1.0 not" not in said[0], said)
-    guard.act(rules, minute(load=250))
-    ok("it isn't said again a minute later", len(heard()) == 1)
-    guard.act(rules, minute(connect=[5.0, 4.0]))
-    guard.act(rules, minute(connect=[5.0, None]))
-    guard.act(rules, minute(connect=[5.0, 0.2]))
-    ok("1 slow address wakes nobody", len(heard()) == 1)
-    guard.act(rules, minute(connect=[5.0, 4.6]))
-    guard.act(rules, minute(connect=[5.0, 5.0]))
-    ok("2 slow ones twice do", len(heard()) == 2 and "connections hang" in heard()[-1], heard())
+    # 2. A high load and slow connections wake nobody, critical memory does, once
+    [guard.act(rules, minute(load=200, connect=[5.0, 5.0])) for _ in range(3)]
+    ok("a high load and slow connections wake nobody", heard() == [], heard())
+    guard.act(rules, minute(pressure=4))
+    guard.act(rules, minute(pressure=4))
+    ok("critical memory does, once", len(heard()) == 1 and "critical" in heard()[-1], heard())
+    guard.free()
     os.environ["GUARD_TELL"] = guard.TELL[0] = "/usr/bin/false"
     deaf = guard.Rules()
-    [guard.act(deaf, minute(load=200)) for _ in range(2)]
+    guard.act(deaf, minute(pressure=4))
     guard.TELL[0] = STANDIN
-    guard.act(deaf, minute(load=200))
-    ok("what didn't reach the phantom is said again", len(heard()) == 3, heard())
+    guard.act(deaf, minute(pressure=4))
+    ok("what didn't reach the phantom is said again", len(heard()) == 2, heard())
+    guard.free()
 
     # 3. A calm file of somebody else stays as it is
     with open(calm, "w") as h:

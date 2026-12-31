@@ -1,0 +1,11 @@
+phtop
+Copyright 2026 Alejandro Saucedo
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+No code, test data, font or recorded output of another project is in this repository. What it owes to others:
+
+- The one dependency is the libc crate by the Rust project developers (MIT or Apache-2.0). Cargo fetches it. It is not copied here.
+- The program and the guard start ps, top and other tools of macOS, and ph (phactory), a terminal multiplexer for agents by the same author. The checks also start ruff and shellcheck. None of them is part of this repository.
+- The colours and marks of the screen follow phactory. The ghost in the logo is phamiliar's, by the same author.
+- The letters of the banner are drawn in docs/banner.py. No font is used.

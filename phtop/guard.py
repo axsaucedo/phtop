@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory, and wakes the phantom
-when the load is out of hand, connections hang or a hold lasts 5 minutes. It ends no program and closes no session.
+"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory. It writes to
+the phantom only when macOS has warned for 5 minutes, says critical, or the guard can't measure: 1 line for each, once until it is over
+and at most once an hour. It ends no program and closes no session.
 
     guard.py                 goes on without an end. The first time it is on trial: see trial()
     guard.py --set on|off|trial    what it does from the next minute on. Off, it only records
@@ -15,10 +16,10 @@ DIR = os.environ.get("PH_DIR") or os.path.expanduser("~/.ph")
 DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/phtop"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
-LOAD, SLOW, AGAIN, HOLD = 120, 2.0, 900, 600  # a load, seconds to connect, seconds until it is said again, seconds that a hold lasts
-NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go, and the phantom hears of it, once in an HOUR
+SLOW, HOLD = 2.0, 600  # seconds to connect, seconds that a hold lasts
+NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go, and the phantom hears of it. Nothing is said twice in an HOUR
 IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by itself
-TRIAL = {"minutes": 60, "said": 3, "held": 15}  # what ends a trial, whichever comes first
+TRIAL = {"minutes": 60, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
 SPARE = 120  # seconds in which the look after LONG has to be done
@@ -30,8 +31,16 @@ class Rules:
     """Minutes in, acts out: ("hold", until, whether 1 run at a time may go), ("free",), ("wake", why). Knows nothing of files or of ph, so it can be played."""
 
     def __init__(self):
-        self.held, self.quiet, self.over, self.said = False, 0, {}, {}
+        self.held, self.quiet, self.blind = False, 0, 0  # blind: minutes in a row with an error
+        self.said, self.told = {}, set()  # when each was said last, and what needs no word until it is over
         self.since = None  # when the hold began
+
+    def due(self, why, t):
+        return why not in self.told and t - self.said.get(why, 0) >= HOUR
+
+    def heard(self, why, t):
+        self.said[why] = t
+        self.told |= {why, "hold"} if why == "critical" else {why}  # critical says more than hold
 
     def step(self, r):
         acts, t = [], r["t"]
@@ -41,6 +50,7 @@ class Rules:
             self.quiet += 1
             if self.quiet >= 3:
                 self.held, self.since = False, None
+                self.told -= {"hold", "critical"}
                 acts.append(("free",))
         if self.held:
             if self.since is None:
@@ -48,13 +58,10 @@ class Rules:
             long = t - self.since > LONG - 30  # the 5th look is not always 300 seconds after the first
             if long or not self.quiet:  # nothing may begin until 1 fixed end, a bit after LONG: also when the guard dies, or a quiet minute comes then
                 acts.append(("hold", t + HOLD if long else self.since + LONG + SPARE, long))
-            if not self.quiet and long and t - self.said.get("hold", 0) >= HOUR:
+            if r.get("pressure", 1) >= 4 and self.due("critical", t):
+                acts.append(("wake", "critical"))
+            elif not self.quiet and long and self.due("hold", t):
                 acts.append(("wake", "hold"))
-        slow = [s for s in r.get("connect") or [] if s is not None]
-        for why, is_so in (("load", r.get("load", 0) > LOAD), ("connect", len(slow) >= 2 and min(slow) > SLOW)):
-            self.over[why] = self.over.get(why, 0) + 1 if is_so else 0
-            if self.over[why] >= 2 and t - self.said.get(why, 0) >= AGAIN:
-                acts.append(("wake", why))
         return acts
 
 
@@ -99,7 +106,10 @@ def largest(rows):
                 hold[name] = max(hold[name], gb)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return sorted(hold.items(), key=lambda x: -x[1])[:3]
+    most, system = [], ["another system program", "another system program", "the largest system program"]
+    for name, gb in sorted(hold.items(), key=lambda x: -x[1])[:3]:  # a program of macOS or of an administrator goes without its name, since these words can end up in a repository
+        most.append((system.pop() if rows.get("app:" + name, {}).get("not_ours") else name, gb))
+    return most
 
 
 def ours():
@@ -156,7 +166,7 @@ def hold(until, long=False):
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
-            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {'+suite ' if long else ''}{MARK}\n")  # with +suite the 1 run may be a whole suite, alone
         if now == "anew" and look() in ("anew", "holds"):
             os.replace(new, CALM)
         else:
@@ -187,19 +197,13 @@ def free():
 
 
 def words(why, r, since=None):
-    rows = {k.split(":", 1)[1]: v for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
-    busy = sorted((x for x in rows.items() if x[1]["cores"] >= 0.3), key=lambda x: -x[1]["cores"])[:5]
-    runs = ", ".join(f"{k} {v['cores']:.1f}" + ("" if v["heavy"] >= v["cores"] / 2 else " not through ph heavy") for k, v in busy)
-    rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1]["mb"])[:5]
-    first = {"hold": f"it has let new runs of ph heavy wait for {(r['t'] - (since or r['t'])) / 60:.0f} minutes. After the first {LONG // 60} minutes 1 at a time may go, but no whole suite, as long as macOS warns.",
-             "load": f"the load is {r['load']:.0f}, over {LOAD} for 2 minutes.",
-             "connect": f"connections hang: {' and '.join(f'{s:.0f} s' for s in r.get('connect') or [] if s is not None)} for 2 addresses, twice in a row. The load is {r['load']:.0f}."}[why]
-    return " ".join(x for x in (
-        "From the guard of the Mac:", first,
-        "For macOS memory is critical, and then ph heavy itself lets nothing begin." if r.get("pressure", 1) >= 4 else "macOS warns of memory." if r.get("pressure", 1) >= 2 else "macOS doesn't warn of memory.",
-        {True: "The guard lets 1 new run of ph heavy go at a time." if level() == "120 1" else "The guard lets new runs of ph heavy wait.", False: "The file calm is somebody else's, so the guard holds no run.", None: "The guard holds no run."}[ours()],
-        f"Most memory: all sessions {sum(v['mb'] for v in rows.values()) / 1024:.1f} GB, " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in r["largest"]) + "." if r.get("largest") else "",
-        f"Cores by session: {runs}." if runs else "", "Resting, and could be closed: " + ", ".join(f"{k} {v['mb'] / 1024:.1f} GB" for k, v in rest) + "." if rest else "") if x)
+    """1 line for the phantom."""
+    rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
+    rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
+    first = {"hold": f"macOS has warned of memory for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, so new runs of ph heavy go 1 at a time. Nothing has to be done.",
+             "critical": "for macOS memory is critical, so ph heavy lets nothing begin."}[why]
+    most = ", ".join([f"all sessions {sum(rows.values()):.1f} GB"] + [f"{k} {gb:.1f} GB" for k, gb in r["largest"]])
+    return f"From the guard of the Mac: {first} Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")
 
 
 def tell(text):
@@ -233,11 +237,11 @@ def act(rules, r):
             except OSError as e:  # it ends by its own time
                 did.append("could not free: " + type(e).__name__)
         elif a[1] != "hold" or rules.since:  # a person's calm can have come in this very minute
-            r["resting"] = resting()
-            if a[1] == "hold":
-                r["largest"] = largest(r["rows"])
+            r["largest"] = largest(r["rows"])
+            if a[1] == "critical":
+                r["resting"] = resting()
             if tell(words(a[1], r, rules.since)):  # one that did not arrive is said again in a minute
-                rules.said[a[1]] = r["t"]
+                rules.heard(a[1], r["t"])
                 did.append("woke the phantom: " + a[1])
             else:
                 did.append("could not wake the phantom: " + a[1])
@@ -245,12 +249,14 @@ def act(rules, r):
 
 
 def blind(rules, r):
-    """A guard that sees nothing says so: after 5 minutes in a row with an error, and again after AGAIN."""
-    n = rules.over["blind"] = rules.over.get("blind", 0) + 1 if "error" in r else 0
-    if n >= 5 and r["t"] - rules.said.get("blind", 0) >= AGAIN:
-        came = tell(f"From the guard of the Mac: the guard has seen nothing for {n} minutes ({r['error']}). Until it sees again it neither holds runs nor warns.")
+    """A guard that sees nothing says so: after 5 minutes in a row with an error, once until it sees again."""
+    n = rules.blind = rules.blind + 1 if "error" in r else 0
+    if not n:
+        rules.told.discard("blind")
+    if n >= 5 and rules.due("blind", r["t"]):
+        came = tell(f"From the guard of the Mac: it has seen nothing for {n} minutes ({r['error']}). Until it sees again it neither holds runs nor warns.")
         if came:
-            rules.said["blind"] = r["t"]
+            rules.heard("blind", r["t"])
         r.setdefault("did", []).append(("woke" if came else "could not wake") + " the phantom: blind")
 
 
@@ -284,7 +290,7 @@ def fresh(mode):
 
 
 def trial(s, r):
-    """Counts a minute of the trial. It is over after 60 minutes, 3 messages or 15 minutes of holding. Then the guard lets go and only records."""
+    """Counts a minute of the trial. It is over after 60 minutes or 15 minutes of holding. Then the guard lets go and only records."""
     s["minutes"] += 1
     own = r.get("own_seconds")
     if own is not None:  # it begins at 0 again in a new process
@@ -298,7 +304,7 @@ def trial(s, r):
         else:
             s["holds"].append([r["t"], r["t"]])
     s["said"] += [[r["t"], d.split(": ")[1]] for d in r.get("did", []) if d.startswith("woke the phantom: ")]
-    why = [w for w, so in (("60 minutes", s["minutes"] >= TRIAL["minutes"]), ("3 messages", len(s["said"]) >= TRIAL["said"]), ("15 minutes of holding", s["held"] >= TRIAL["held"])) if so]
+    why = [w for w, so in (("60 minutes", s["minutes"] >= TRIAL["minutes"]), ("15 minutes of holding", s["held"] >= TRIAL["held"])) if so]
     if why:
         s["mode"], s["why"] = "over", why[0]
         s["mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1048576)
@@ -331,7 +337,8 @@ def main():
     rules, held, s, day, saved = Rules(), None, state(), "", True
     rules.held = bool(ours())  # one that died while it held goes on, and lets go
     if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes, and the phantom has heard of it
-        rules.since, rules.said["hold"] = time.time() - LONG - 60, time.time()
+        rules.since = time.time() - LONG - 60
+        rules.heard("hold", time.time())
     elif holds():  # its 5 minutes go on, and do not begin anew
         rules.since = time.time() + left() - LONG - SPARE
     for n, r in enumerate(measure.minutes()):
@@ -385,7 +392,7 @@ def play(path):
         minutes += 1
         for a in rules.step(r):
             if a[0] == "wake":
-                rules.said[a[1]] = r["t"]
+                rules.heard(a[1], r["t"])
                 wakes.append(f"{time.strftime('%H:%M', time.gmtime(r['t']))} {a[1]}")
         holds += rules.held
     print(json.dumps({"minutes": minutes, "held": holds, "woke": wakes}))

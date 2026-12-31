@@ -280,7 +280,9 @@ if PART == "--quick":
     who = {"app:big one": 1024, "app:small-one": 3072, "app:third": 512, "app:in-a-session": 100, "pane:shop": 2048}
     start, tells = time.time(), guard.Rules()
     [guard.act(tells, minute(t=start + 60 * i, pressure=2, rows={k: {"mb": v, "cores": 0, "heavy": 0, "not_ours": int(k == "app:big one")} for k, v in who.items()})) for i in range(6)]
-    ok("a long hold names the largest programs, and gives none the size of one in a session", "go 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, big one 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
+    ok("a long hold names the largest programs, and gives none the size of one in a session", "go 1 at a time" in heard()[-1] and "Most memory: all sessions 2.0 GB, the largest system program 13.0 GB, small-one 3.0 GB, third 0.5 GB." in heard()[-1], heard()[-1])
+    two = {"app:a": {"mb": 3072, "not_ours": 1}, "app:b": {"mb": 2048, "not_ours": 1}, "app:c": {"mb": 1024}}
+    ok("programs that aren't this user's go without their names", guard.largest(two) == [("the largest system program", 3.0), ("another system program", 2.0), ("c", 1.0)], guard.largest(two))
     ok("all of it is counted", guard.held_gb() == 15.9, guard.held_gb())
     guard.TOP = X + "/not-there"
     ok("without top it names what the rows know", guard.largest({"app:third": {"mb": 512}}) == [("third", 0.5)])
@@ -408,12 +410,6 @@ if PART == "--quick":
     ok("it says when ph heavy itself lets nothing begin", len(heard()) == said + 1 and "critical" in heard()[-1], heard()[said:])
     guard.free()
 
-    # Under "120 1" a whole suite may be the 1 run: ph heavy gives it 2 places and nothing goes beside it
-    said = len(heard())
-    start, tells = time.time(), guard.Rules()
-    [guard.act(tells, minute(t=start + 60 * i, pressure=2)) for i in range(6)]
-    ok("it says that a whole suite may go too in a long hold", len(heard()) == said + 1 and "also a whole suite" in heard()[-1], heard()[said:])
-    guard.free()
     open(HEARD, "w").close()
 
 if PART == "--hold":

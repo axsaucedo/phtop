@@ -106,7 +106,10 @@ def largest(rows):
                 hold[name] = max(hold[name], gb)
     except (OSError, subprocess.TimeoutExpired):
         pass
-    return sorted(hold.items(), key=lambda x: -x[1])[:3]
+    most, system = [], ["another system program", "another system program", "the largest system program"]
+    for name, gb in sorted(hold.items(), key=lambda x: -x[1])[:3]:  # a program of macOS or of an administrator goes without its name, since these words can end up in a repository
+        most.append((system.pop() if rows.get("app:" + name, {}).get("not_ours") else name, gb))
+    return most
 
 
 def ours():
@@ -197,7 +200,7 @@ def words(why, r, since=None):
     """1 line for the phantom."""
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
-    first = {"hold": f"macOS has warned of memory for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, so new runs of ph heavy go 1 at a time, also a whole suite. Nothing has to be done.",
+    first = {"hold": f"macOS has warned of memory for {(r['t'] - (since or r['t'])) / 60:.0f} minutes, so new runs of ph heavy go 1 at a time. Nothing has to be done.",
              "critical": "for macOS memory is critical, so ph heavy lets nothing begin."}[why]
     most = ", ".join([f"all sessions {sum(rows.values()):.1f} GB"] + [f"{k} {gb:.1f} GB" for k, gb in r["largest"]])
     return f"From the guard of the Mac: {first} Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")

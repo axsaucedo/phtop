@@ -1,0 +1,15 @@
+# The key opens the screen and q closes it.
+# plugin-check.sh puts the folder of this repository in the place of @REPO@.
+ref: our own rule: phtop ends no program
+term T 160 44
+newtab S /bin/sh
+say S mkdir -p plugins/phtop; echo ma''de
+expect S.text~="made"
+# Below a number that no program has the table is empty, so no name of a real program gets into a result.
+write plugins/phtop/plugin.conf "view = @REPO@/phtop/phtop-screen --below 999999\nkey = T\nsize = 94x92"
+termkeys T C-a T
+expect@10 T.screen~="The Mac" T.screen~="The guard doesn't run." T.screen~="what it is"
+termkeys T x
+expect@5 T.screen~="phtop ends no program"
+termkeys T q
+expect@5 popup=

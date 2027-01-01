@@ -82,8 +82,8 @@ It looks again every 2 seconds. The rows stay in their place for 10 seconds afte
 
 The guard belongs to `ph heavy`, the command by which agents start builds and test suites one after another.
 
-- **While memory is short,** new runs of `ph heavy` wait, and until it has been enough for 3 minutes. Short means that macOS calls its memory critical, or that the largest program of macOS or another user has 28 GB or more, which the guard looks at every 5 minutes. A mere warning of macOS holds nothing. After 5 minutes of waiting 1 run at a time may go. What runs already goes on.
-- **It writes to your phantom,** the leading session of ph, when that program has been so large for 5 minutes, when macOS says that memory is critical, and when the guard couldn't measure for 5 minutes in a row. Each is said once until it's over, and at most once an hour. It also writes the result of its trial.
+- **While memory is short,** new runs of `ph heavy` wait, and until it has been enough for 3 minutes. Short means that macOS calls its memory critical. A mere warning of macOS holds nothing, and neither does the size of a program. After 5 minutes of waiting 1 run at a time may go. What runs already goes on.
+- **It writes to your phantom,** the leading session of ph, when macOS says that memory is critical and when the guard couldn't measure for 5 minutes in a row. Each is said once until it's over, and at most once an hour. It also writes the result of its trial.
 - **It begins with a trial.** The trial ends after 60 minutes or 15 minutes of holding, and then the guard only records. You decide what it does from there:
 
 ```sh

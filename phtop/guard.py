@@ -1,8 +1,7 @@
 #!/usr/bin/python3
-"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while memory is short: macOS says critical,
-or the largest system program has 28 GB. A mere warning of macOS holds nothing. It writes to the phantom only when that program has been so large
-for 5 minutes, when macOS says critical, or the guard can't measure: 1 line for each, once until it is over
-and at most once an hour. It ends no program and closes no session.
+"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS says that memory is critical.
+A mere warning of macOS holds nothing, and neither does the size of a program. It writes to the phantom only when memory is critical, or when
+the guard can't measure: 1 line for each, once until it is over and at most once an hour. It ends no program and closes no session.
 
     guard.py                 goes on without an end. The first time it is on trial: see trial()
     guard.py --set on|off|trial    what it does from the next minute on. Off, it only records
@@ -18,12 +17,11 @@ DATA = os.environ.get("GUARD_DATA") or DIR + "/plugins-data/phtop"
 CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 SLOW, HOLD = 2.0, 600  # seconds to connect, seconds that a hold lasts
-NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go, and the phantom hears of it. Nothing is said twice in an HOUR
+NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go. Nothing is said twice in an HOUR
 ONE = "9999 1"  # the first words of calm in a long hold: 1 run at a time, and at any load, since memory is short and not the processor
 TRIAL = {"minutes": 60, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
-SYSTEM = 28  # GB of the largest program that isn't this user's, from which on runs are held
 LOOK = 5  # minutes between 2 looks with top, which is dear
 SPARE = 120  # seconds in which the look after LONG has to be done
 TOP = "/usr/bin/top"
@@ -32,7 +30,7 @@ MARK = "the guard, macOS is short of memory"
 
 def short(r):
     """Whether memory is so short that runs are held: 4 is macOS's critical. Its warning, 2, comes on a Mac that still works well."""
-    return r.get("pressure", 1) >= 4 or r.get("system", 0) >= SYSTEM
+    return r.get("pressure", 1) >= 4
 
 
 class Rules:
@@ -47,12 +45,11 @@ class Rules:
         return why not in self.told and t - self.said.get(why, 0) >= HOUR
 
     def heard(self, why, t):
-        for w in (why, "hold") if why == "critical" else (why,):  # critical says more than hold
-            self.said[w] = t
-            self.told.add(w)
+        self.said[why] = t
+        self.told.add(why)
 
     def over(self):
-        self.told -= {"hold", "critical"}
+        self.told.discard("critical")
         self.warned = None
 
     def step(self, r):
@@ -72,10 +69,8 @@ class Rules:
             long = t - self.since > LONG - 30  # the 5th look is not always 300 seconds after the first
             if long or not self.quiet:  # nothing may begin until 1 fixed end, a bit after LONG: also when the guard dies, or a quiet minute comes then
                 acts.append(("hold", t + HOLD if long else self.since + LONG + SPARE, long))
-            if r.get("pressure", 1) >= 4 and self.due("critical", t):
+            if not self.quiet and self.due("critical", t):  # also when somebody else's calm stands
                 acts.append(("wake", "critical"))
-            elif not self.quiet and t - self.warned > LONG - 30 and self.due("hold", t):  # also when somebody else's calm stands
-                acts.append(("wake", "hold"))
         return acts
 
 
@@ -214,15 +209,12 @@ def free():
     return False
 
 
-def words(why, r, warned):
+def words(r):
     """1 line for the phantom."""
-    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done." if level() == ONE else "so no new run of ph heavy begins for now. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
-    first = {"hold": f"the largest system program has had {SYSTEM} GB or more for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
-             "critical": "for macOS memory is critical, so ph heavy lets nothing begin."}[why]
     most = ", ".join([f"all sessions {sum(rows.values()):.1f} GB"] + [f"{k} {gb:.1f} GB" for k, gb in r["largest"]])
-    return f"From the guard of the Mac: {first} Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")
+    return f"From the guard of the Mac: for macOS memory is critical, so ph heavy lets nothing begin. Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")
 
 
 def tell(text):
@@ -256,10 +248,8 @@ def act(rules, r):
             except OSError as e:  # it ends by its own time
                 did.append("could not free: " + type(e).__name__)
         else:
-            r["largest"] = largest(r["rows"])
-            if a[1] == "critical":
-                r["resting"] = resting()
-            if tell(words(a[1], r, rules.warned)):  # one that did not arrive is said again in a minute
+            r["largest"], r["resting"] = largest(r["rows"]), resting()
+            if tell(words(r)):  # one that did not arrive is said again in a minute
                 rules.heard(a[1], r["t"])
                 did.append("woke the phantom: " + a[1])
             else:
@@ -352,7 +342,7 @@ def remembered():
     except FileNotFoundError:
         return {}, set(), None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return dict.fromkeys(("hold", "critical", "blind"), time.time()), set(), None
+        return dict.fromkeys(("critical", "blind"), time.time()), set(), None
 
 
 def clear():
@@ -368,7 +358,7 @@ def main():
     one = open(DATA + "/guard.lock", "w")
     fcntl.flock(one, fcntl.LOCK_EX)  # one guard at a time: a second one waits here until the first is gone
     import measure
-    rules, held, system, s, day, saved = Rules(remembered()), None, 0, state(), "", True
+    rules, held, system, s, day, saved = Rules(remembered()), None, None, state(), "", True
     rules.held = bool(ours()) or rules.warned is not None  # one that died while it held goes on, and lets go
     if holds() and level() == ONE:  # in a long hold 1 run at a time still goes
         rules.since = time.time() - LONG - 60
@@ -383,17 +373,15 @@ def main():
                 if ours():  # switched off while it held
                     free()
             if "error" not in r:
-                r["connect"], failed = connect(), None
+                r["connect"] = connect()
                 if n % LOOK == 0:
                     try:
                         held, system = held_gb()
-                    except Exception as e:  # an old size would hold for as long as top fails. What macOS says still counts
-                        system, failed = 0, type(e).__name__
+                    except Exception:  # these 2 are only written down, and no rule needs them
+                        held = system = None
                 r["held"], r["system"] = held, system
                 if may:
                     r["did"] = act(rules, r)
-                if failed:
-                    r["error"] = failed
         except Exception as e:  # one bad minute is written down, and the next one counts
             r["error"] = type(e).__name__
         if may:

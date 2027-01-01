@@ -136,12 +136,15 @@ pub fn room(h: usize) -> usize {
 /// The columns that this width has room for: each with its first cell and its width.
 pub fn columns(w: usize) -> Vec<(Col, usize, usize)> {
     let mut all = vec![(Col::Cores, 6), (Col::Memory, 8)];
+    if w >= 96 {
+        all.insert(0, (Col::Id, 6));
+    }
     if w >= 84 {
         all.extend([(Col::Disk, 9), (Col::Runs, 9)]);
     }
     all.push((Col::What, 14));
     let rest = w.saturating_sub(all.iter().map(|c| c.1 + 1).sum::<usize>() + 5);
-    let names = if w >= 104 { vec![(Col::Program, 35), (Col::Session, 25), (Col::Piece, 40)] } else { vec![(Col::Program, 55), (Col::Session, 45)] };
+    let names = if w >= 112 { vec![(Col::Program, 35), (Col::Session, 25), (Col::Piece, 40)] } else { vec![(Col::Program, 55), (Col::Session, 45)] };
     let mut x = 4;
     let names = names.into_iter().map(|(c, share)| (c, (rest * share / 100).saturating_sub(1)));
     names
@@ -159,12 +162,18 @@ fn title(c: Col) -> &'static str {
         Col::Program => "Program",
         Col::Session => "Session",
         Col::Piece => "Piece",
+        Col::Id => "Id",
         Col::Cores => "Cores",
         Col::Memory => "Memory",
         Col::Disk => "Disk/s",
         Col::Runs => "Runs for",
         Col::What => "What it is",
     }
+}
+
+/// `?` as long as nobody knows, and never a 0 that isn't one.
+fn cores(n: f64, unknown: bool) -> String {
+    if unknown && n < 0.05 { "?".into() } else { format!("{n:.1}") }
 }
 
 fn size(b: f64) -> String {
@@ -217,7 +226,8 @@ fn guard(app: &App) -> (String, Rgb) {
 fn gauges(p: &mut Page, app: &App, y: usize, bars: bool) {
     let (m, slow) = (&app.machine, app.guard.connect);
     let part = |a: f64, b: f64| if b > 0.0 { (a / b).clamp(0.0, 1.0) } else { 0.0 };
-    let w = (p.w - 1) / 5;
+    let wide = p.w >= 84;
+    let w = (p.w - 1) / if wide { 6 } else { 5 };
     let short = w < 20;
     let name = |long: &'static str, brief: &'static str| if short { brief } else { long };
     let net = slow.map_or("?".into(), |s| format!("{s:.2} s"));
@@ -229,6 +239,11 @@ fn gauges(p: &mut Page, app: &App, y: usize, bars: bool) {
         ("Swap", format!("{:.1}", m.swap), format!("of {:.0} GB", m.swap_total), part(m.swap, m.swap_total), BLUE),
         (name("Connection", "Net"), net, String::new(), part(slow.unwrap_or(0.0), 2.0), if slow.is_some_and(|s| s > 2.0) { AMBER } else { LEAD }),
     ];
+    let packed = (name("Compressed", "Packed"), format!("{:.1}", m.compressed), "GB".to_string(), part(m.compressed, m.memory), BLUE);
+    let mut all = Vec::from(all);
+    if wide {
+        all.insert(3, packed);
+    }
     for (i, (name, value, of, share, c)) in all.into_iter().enumerate() {
         let x = 1 + i * w;
         let at = p.put(x, y, name, Some(DIM), false);
@@ -275,7 +290,8 @@ fn row(p: &mut Page, app: &App, r: &Row, y: usize, at: bool) {
             }
             Col::Session => drop(p.put(x, y, &fit(&r.session, n), fg, false)),
             Col::Piece => drop(p.put(x, y, &fit(&r.piece, n), Some(DIM), false)),
-            Col::Cores => p.right(x + n, y, &format!("{:.1}", r.cores), fg),
+            Col::Id => p.right(x + n, y, &r.key.0.to_string(), Some(DIM)),
+            Col::Cores => p.right(x + n, y, &cores(r.cores, r.unknown), fg),
             Col::Memory => p.right(x + n, y, &size(r.mem as f64), fg),
             Col::Disk => p.right(x + n, y, &disk(r.disk), fg),
             Col::Runs => p.right(x + n, y, &long(r.age), fg),
@@ -315,10 +331,10 @@ fn detail(p: &mut Page, app: &App, r: &Row) {
     if most > 0 {
         l.push((String::new(), None, false));
     }
-    for (name, pid, cores, mem) in r.parts.iter().take(most) {
+    for (name, pid, used, mem) in r.parts.iter().take(most) {
         let name = fit(name, 24);
         let gap = " ".repeat(24 - length(&name));
-        l.push((format!("{name}{gap} {pid:>7} {cores:>5.1} cores {:>8}", size(*mem as f64)), None, false));
+        l.push((format!("{name}{gap} {pid:>7} {:>5} cores {:>8}", cores(used.unwrap_or(0.0), used.is_none()), size(*mem as f64)), None, false));
     }
     if most > 0 && r.parts.len() > most {
         l.push((format!("and {} smaller ones", r.parts.len() - most), Some(DIM), false));
@@ -330,6 +346,7 @@ fn keys(p: &mut Page) {
     let all = [
         ("j k, arrows", "move, also PageUp, PageDown, g and G"),
         ("space, click", "choose a program, or let it go"),
+        ("a", "choose it with all that it started, or let them go"),
         ("x, f", "ask to end chosen programs, or force survivors"),
         ("enter", "what it is"),
         ("s, click", "sort by the next column, or by the one that you click"),
@@ -420,8 +437,18 @@ pub fn frame(app: &App, full: bool) -> Vec<String> {
     let mut x = 1;
     let tree = if app.tree { "as a table" } else { "as a tree" };
     let searching = [("enter", "keeps it"), ("esc", "clears it"), ("ctrl+c", "closes phtop")];
-    let usual =
-        [("j k", "move"), ("space", "choose"), ("enter", "what it is"), ("x", "end"), ("q", "close"), ("?", "keys"), ("s", "sort"), ("/", "find"), ("t", tree)];
+    let usual = [
+        ("j k", "move"),
+        ("space", "choose"),
+        ("a", "with all it started"),
+        ("enter", "what it is"),
+        ("x", "end"),
+        ("q", "close"),
+        ("?", "keys"),
+        ("s", "sort"),
+        ("/", "find"),
+        ("t", tree),
+    ];
     for (key, does) in if app.finding { &searching[..] } else { &usual[..] } {
         if x + length(key) + length(does) + 1 < w {
             x = p.put(x, h - 1, key, Some(LEAD), false);
@@ -453,6 +480,11 @@ mod tests {
     }
 
     #[test]
+    fn cores_that_nobody_knows_yet_are_no_0() {
+        assert_eq!([cores(0.0, true), cores(0.0, false), cores(0.7, true)], ["?", "0.0", "0.7"]);
+    }
+
+    #[test]
     fn every_column_fits_at_every_size() {
         let mut app = App::new();
         let r = |i: i32| Row {
@@ -463,6 +495,7 @@ mod tests {
             session: "日本語".repeat(9),
             piece: "x".repeat(90),
             cores: 10.0,
+            unknown: false,
             mem: 1 << 40,
             disk: 1e12,
             age: 86399,
@@ -472,11 +505,11 @@ mod tests {
             agent_inside: false,
             window: false,
             depth: 0,
-            parts: vec![("日本".into(), 1, 0.0, 1); 30],
+            parts: vec![("日本".into(), 1, None, 1); 30],
             ended: false,
         };
         app.update((1..60).map(r).collect());
-        for (w, h) in [(20, 3), (59, 8), (60, 8), (60, 15), (83, 19), (84, 20), (103, 24), (104, 24), (140, 40), (300, 90)] {
+        for (w, h) in [(20, 3), (59, 8), (60, 8), (60, 15), (83, 19), (84, 20), (95, 24), (96, 24), (111, 24), (112, 24), (140, 40), (300, 90)] {
             app.size = (w, h);
             for open in [None, Some((1, 1))] {
                 (app.open, app.help) = (open, open.is_none() && w % 2 == 0);

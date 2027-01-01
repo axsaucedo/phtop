@@ -156,12 +156,18 @@ fn main() {
     let (tell, hear) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut s = who::Slow::default();
-        loop {
+        for n in 0usize.. {
             s.ask();
             if tell.send(s.clone()).is_err() {
                 return;
             }
-            std::thread::sleep(SLOW);
+            if n.is_multiple_of(3) {
+                s.weigh();
+                if tell.send(s.clone()).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(if n == 0 { EVERY } else { SLOW }); // the cores of others need a second ps
         }
     });
     let Some(terminal) = Terminal::take() else { return };

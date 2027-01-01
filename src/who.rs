@@ -35,6 +35,8 @@ pub struct Slow {
     pub agents: HashMap<i32, String>,
     /// When each of them began.
     began: HashMap<i32, u64>,
+    /// By top, which also counts what is compressed: what each program holds, and when it was asked.
+    held: Option<(HashMap<i32, u64>, Instant)>,
     /// When ph was asked for its last answer. None if it gave none.
     pub ph_at: Option<Instant>,
 }
@@ -103,6 +105,13 @@ impl Kind {
     }
 }
 
+/// Its name, number, cores if they are known, and memory.
+pub type Part = (String, i32, Option<f64>, u64);
+
+fn part(p: &Proc) -> Part {
+    (p.name.clone(), p.pid, (!p.unknown).then_some(p.cores.max(0.0)), p.mem)
+}
+
 #[derive(Clone, Debug)]
 pub struct Row {
     pub key: Key,
@@ -113,6 +122,8 @@ pub struct Row {
     pub session: String,
     pub piece: String,
     pub cores: f64,
+    /// The cores of a part of it aren't known yet.
+    pub unknown: bool,
     pub mem: u64,
     pub disk: f64,
     pub age: u64,
@@ -127,7 +138,7 @@ pub struct Row {
     pub window: bool,
     /// In the tree.
     pub depth: usize,
-    pub parts: Vec<(String, i32, f64, u64)>,
+    pub parts: Vec<Part>,
     pub ended: bool,
 }
 
@@ -152,6 +163,24 @@ fn out(cmd: &str, args: &[&str]) -> Option<String> {
 fn seconds(t: &str) -> f64 {
     let (days, rest) = t.split_once('-').unwrap_or(("0", t));
     days.parse::<f64>().unwrap_or(0.0) * 86400.0 + rest.split(':').fold(0.0, |s, p| s * 60.0 + p.parse::<f64>().unwrap_or(0.0))
+}
+
+/// What top says of each number: `418 8273K`, with a + or - behind it if it has changed.
+fn weights(top: &str) -> HashMap<i32, u64> {
+    let table = top.lines().skip_while(|l| !l.starts_with("PID")).skip(1);
+    let one = |l: &str| {
+        let mut w = l.split_whitespace();
+        let (pid, size) = (w.next()?.parse().ok()?, w.next()?.trim_end_matches(['+', '-']));
+        let unit = match size.chars().last()? {
+            'B' => 1.0,
+            'K' => 1024.0,
+            'M' => 1048576.0,
+            'G' => 1073741824.0,
+            _ => return None,
+        };
+        Some((pid, (size[..size.len() - 1].parse::<f64>().ok()? * unit) as u64))
+    };
+    table.filter_map(one).collect()
 }
 
 fn home() -> PathBuf {
@@ -208,6 +237,26 @@ impl Slow {
         self.agents.get(&p.pid).filter(|_| self.began.get(&p.pid) == Some(&p.start))
     }
 
+    /// ps says only what isn't compressed, which can be a tenth of it, and top says all. It takes a third of a second.
+    pub fn weigh(&mut self) {
+        let at = Instant::now();
+        let held = weights(&out("/usr/bin/top", &["-l", "1", "-n", "9999", "-stats", "pid,mem"]).unwrap_or_default());
+        if !held.is_empty() {
+            self.held = Some((held, at));
+            self.hold();
+        }
+    }
+
+    fn hold(&mut self) {
+        let Some((held, at)) = &self.held else { return };
+        for (pid, s) in &mut self.said {
+            // One that began after top had looked is another program with the same number.
+            if let Some(m) = held.get(pid).filter(|_| s.age > at.elapsed().as_secs()) {
+                s.mem = *m;
+            }
+        }
+    }
+
     pub fn ask(&mut self) {
         let mut said = HashMap::new();
         for line in out("/bin/ps", &["-axo", "pid=,etime=,time=,rss="]).unwrap_or_default().lines() {
@@ -224,6 +273,7 @@ impl Slow {
         }
         if !said.is_empty() {
             (self.said, self.at) = (said, Some(Instant::now()));
+            self.hold();
         }
         let ph = std::env::var("PH_BIN").ok().filter(|p| !p.is_empty()).unwrap_or_else(|| "ph".into());
         let asked = Instant::now();
@@ -571,7 +621,6 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
             let p = &all[i];
             // Of a program of another user macOS doesn't say when it began, so its number alone isn't sure.
             let kind = if p.mine || kind.locked() { kind } else { Kind::Others };
-            let part = vec![(p.name.clone(), p.pid, p.cores.max(0.0), p.mem)];
             Row {
                 key: p.key(),
                 ppid: p.ppid,
@@ -580,6 +629,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 session: session.clone(),
                 piece: piece.clone(),
                 cores: p.cores.max(0.0),
+                unknown: p.unknown,
                 mem: p.mem,
                 disk: p.disk,
                 age: p.age,
@@ -589,7 +639,7 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
                 agent_inside: holds.contains(&p.pid),
                 window: windows.contains(&p.pid),
                 depth: 0,
-                parts: part,
+                parts: vec![part(p)],
                 ended: false,
             }
         };
@@ -623,7 +673,8 @@ pub fn rows(all: &[Proc], slow: &Slow, memory: &mut Memory, tree: bool, folder: 
         (r.n, r.cores) = (group.len(), cores);
         r.mem = group.iter().map(|i| all[*i].mem).sum();
         r.disk = group.iter().map(|i| all[*i].disk).sum();
-        r.parts = sorted.iter().map(|i| (all[*i].name.clone(), all[*i].pid, all[*i].cores.max(0.0), all[*i].mem)).collect();
+        r.parts = sorted.iter().map(|i| part(&all[*i])).collect();
+        r.unknown = group.iter().any(|i| all[*i].unknown);
         rows.push(r);
     }
     memory.busy = busy;
@@ -671,6 +722,28 @@ mod tests {
     fn look(all: &[Proc], slow: &Slow, m: &mut Memory) -> HashMap<i32, Row> {
         let folder = |pid| if pid == 60 { "/x/plugins/phtop".into() } else { "/x".into() };
         rows(all, slow, m, false, &folder).into_iter().map(|r| (r.key.0, r)).collect()
+    }
+
+    #[test]
+    fn top_says_what_a_program_holds_and_a_new_one_with_its_number_has_its_own() {
+        let top = "Processes: 9\nPhysMem: 20G used\n\nPID    MEM\n418    8273K\n7      29G+\n8      346M-\nx      1M\n9      none\n";
+        let all = weights(top);
+        assert_eq!((all.len(), all[&418], all[&7], all[&8]), (3, 8273 * 1024, 29 << 30, 346 << 20));
+        let said = |age| Said { age, cpu: 0.0, mem: 5 };
+        let ago = Instant::now() - std::time::Duration::from_secs(20);
+        let mut slow = Slow { said: HashMap::from([(7, said(500)), (8, said(20)), (10, said(500))]), held: Some((all, ago)), ..Default::default() };
+        slow.hold();
+        assert_eq!((slow.said[&7].mem, slow.said[&8].mem, slow.said[&10].mem), (29 << 30, 5, 5));
+    }
+
+    #[test]
+    fn a_row_says_that_the_cores_of_a_part_are_unknown() {
+        let (mut all, slow) = mac();
+        let at = all.iter().position(|p| p.pid == 41).unwrap();
+        (all[at].unknown, all[at].cores) = (true, 0.0);
+        let r = look(&all, &slow, &mut Memory::default());
+        assert!(r[&40].unknown && !r[&70].unknown);
+        assert_eq!(r[&40].parts.iter().map(|p| p.2).collect::<Vec<_>>(), [Some(0.0), None]);
     }
 
     /// Each program by itself, as in the tree: whether it can be chosen.

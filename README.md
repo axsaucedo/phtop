@@ -57,6 +57,7 @@ ph shows you what the plugin runs, and nothing of it starts before you press `y`
 | `space`, or a click | choose a program, or let it go |
 | `x` | end the chosen programs, after a question |
 | `f` | force those that didn't end, after another question |
+| `a` | choose a program with all that it started, or let them go. It shows the tree, and the search goes |
 | `esc` | let go of what is chosen, then of the search |
 | `?` | the keys |
 | `q`, `F10`, `ctrl+c` | close. The guard goes on |
@@ -67,8 +68,8 @@ It looks again every 2 seconds. The rows stay in their place for 10 seconds afte
 
 ## Ending programs
 
-1. Choose one or more with `space`, then press `x`.
-2. A box names each of them with its process id, and says so if an agent is at work in it or if others may still use it. It shows 4 digits. Only when you type these 4 digits do the programs end. Any other key cancels.
+1. Choose one or more with `space`, or with `a` a program and all that it started, for example a browser with its tabs. Then press `x`.
+2. A box names each of them with its process id, many with the same name in 1 line, and says so if an agent is at work in it or if others may still use it. It shows 4 digits. Only when you type these 4 digits do the programs end. Any other key cancels.
 3. Each gets the normal signal to end, so it can still save its work. After 3 seconds phtop says which ended and which stayed. For those that stayed, `f` asks once more and then forces them, and what they hadn't saved is lost.
 
 - **1 row can be more than 1 program.** A row such as `rustc, 6` ends only the 1 program that the box names, and the others get no signal. The tree (`t`) shows each of them in a row of its own.
@@ -99,7 +100,7 @@ The guard belongs to `ph heavy`, the command by which agents start builds and te
 
 - **It ends nothing by itself.** The guard ends no program, and an agent isn't meant to end one with it.
 - **It doesn't slow or stop a build that runs.** The guard only lets new ones wait, and only those that start through `ph heavy`.
-- **It doesn't see everything.** macOS tells a program without administrator rights little about those of other users. For these phtop shows only the part of the memory that isn't compressed, and 0.0 cores for about the first 10 seconds.
+- **It doesn't see everything.** macOS tells a program without administrator rights little about those of other users. phtop shows `?` for their cores until it knows them after a few seconds, and asks `top` for their memory about every 30 seconds.
 - **It can't tell every agent's session.** It knows those of Claude Code and Copilot. A Codex session shows as "a Codex".
 - There is no settings file and no history of past hours on the screen.
 

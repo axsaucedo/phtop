@@ -110,6 +110,8 @@ def check(d):
         assert len(pids) == 6, pids
         picture = lambda: "\n".join(line for line in s.lines)
 
+        assert all(re.search(rf"\b{p}\b", picture()) for p in pids if p != mine["glass-works"].pid), "the number of each\n" + picture()
+        assert "Compressed" in s.lines[2], picture()
         s.read(1)  # a click just after the rows changed places chooses nothing
         for name in ("two", "four"):
             s.until(f"{name} is chosen", lambda: "✓" in s.lines[s.row(name)] or s.type(f"\x1b[<0;9;{s.row(name) + 1}M"), 12)
@@ -136,6 +138,19 @@ def check(d):
         s.type("\x1b")
         s.type("t")
         s.until("the tree", lambda: has("one", "└"))
+        s.type("t")
+        s.until("the table once more", lambda: has("one") and "└" not in picture())
+        s.type("/")
+        s.type(str(mine["glass-works"].pid) + "\r")
+        s.until("only the agent", lambda: "1 rows" in s.lines[H - 2])
+        s.read(1)
+        s.type("a")
+        s.until("the agent and its 5", lambda: "6 in all" in s.lines[H - 2] and sum("✓" in line for line in s.lines) == 6)
+        assert all(has(n, "✓", "└") for n in fives) and s.row("builder") is not None, picture()
+        s.read(1)
+        s.type("a")
+        s.until("let go again", lambda: "let go" in s.lines[H - 2] and "✓" not in picture())
+        assert all(alive(pids)), "a program ended"
         s.type("t")
         s.until("the table again", lambda: has("one") and "└" not in picture())
         s.type(f"\x1b[<0;6;{s.lines.index(next(x for x in s.lines if 'Runs for' in x)) + 1}M")

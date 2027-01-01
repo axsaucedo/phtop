@@ -212,7 +212,7 @@ fn guard(app: &App) -> (String, Rgb) {
         2..=3 => "macOS warns of memory.",
         _ => "macOS says that memory is critical.",
     };
-    let holds = if g.holds { "lets new runs of ph heavy wait" } else { "holds no run" };
+    let holds = if g.holds { "lets new runs of ph heavy wait, since memory is short" } else { "holds no run" };
     let says = match g.mode.as_str() {
         "trial" => format!("The guard is on trial, minute {} of 60, and {holds}.", g.minutes),
         "on" => format!("The guard is on and {holds}."),

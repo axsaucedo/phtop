@@ -1,6 +1,7 @@
 #!/usr/bin/python3
-"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while macOS is short of memory. It writes to
-the phantom only when macOS has warned for 5 minutes, says critical, or the guard can't measure: 1 line for each, once until it is over
+"""The guard of the Mac. Once a minute it looks, holds new runs of `ph heavy` while memory is short: macOS says critical,
+or the largest system program has 28 GB. A mere warning of macOS holds nothing. It writes to the phantom only when that program has been so large
+for 5 minutes, when macOS says critical, or the guard can't measure: 1 line for each, once until it is over
 and at most once an hour. It ends no program and closes no session.
 
     guard.py                 goes on without an end. The first time it is on trial: see trial()
@@ -22,9 +23,16 @@ IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by it
 TRIAL = {"minutes": 60, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
+SYSTEM = 28  # GB of the largest program that isn't this user's, from which on runs are held
+LOOK = 5  # minutes between 2 looks with top, which is dear
 SPARE = 120  # seconds in which the look after LONG has to be done
 TOP = "/usr/bin/top"
 MARK = "the guard, macOS is short of memory"
+
+
+def short(r):
+    """Whether memory is so short that runs are held: 4 is macOS's critical. Its warning, 2, comes on a Mac that still works well."""
+    return r.get("pressure", 1) >= 4 or r.get("system", 0) >= SYSTEM
 
 
 class Rules:
@@ -32,7 +40,7 @@ class Rules:
 
     def __init__(self, remembered=None):
         self.held, self.quiet, self.blind = False, 0, 0  # blind: minutes in a row with an error
-        self.said, self.told, self.warned = remembered or ({}, set(), None)  # when each was said last, what needs no word until it is over, when macOS began to warn
+        self.said, self.told, self.warned = remembered or ({}, set(), None)  # when each was said last, what needs no word until it is over, when memory became short
         self.since = None  # when the hold began
 
     def due(self, why, t):
@@ -49,7 +57,7 @@ class Rules:
 
     def step(self, r):
         acts, t = [], r["t"]
-        if r.get("pressure", 1) >= 2:  # 2 is macOS's warning, 4 is critical
+        if short(r):
             self.held, self.quiet = True, 0
             self.warned = t if self.warned is None else self.warned
         elif self.held:
@@ -92,29 +100,33 @@ def connect():
 
 
 def top():
-    """What each program holds in GB, with its name, by top: it also sees the swapped part of macOS's own. Dear, so not each minute."""
+    """What each program holds in GB, its name and whether it is another user's, as those of macOS are, by top: it also sees the swapped part of macOS's own. Dear, so not each minute."""
     size = {"K": 1 / 1048576, "M": 1 / 1024, "G": 1, "B": 0}
-    lines = subprocess.run([TOP, "-l", "1", "-n", "9999", "-stats", "mem,command"], capture_output=True, text=True, errors="replace", timeout=30).stdout.split("\nMEM")[-1].splitlines()
-    found = [re.match(r"([0-9.]+)([BKMG])[+-]?\s+(.*\S)", x) for x in lines]
-    return [(float(f[1]) * size[f[2]], f[3]) for f in found if f]
+    lines = subprocess.run([TOP, "-l", "1", "-n", "9999", "-stats", "mem,uid,command"], capture_output=True, text=True, errors="replace", timeout=30).stdout.split("\nMEM")[-1].splitlines()
+    found = [re.match(r"([0-9.]+)([BKMG])[+-]?\s+(\d+)\s+(.*\S)", x) for x in lines]
+    return [(float(f[1]) * size[f[2]], f[4], int(f[3]) != os.getuid()) for f in found if f]
 
 
 def held_gb():
-    return round(sum(gb for gb, _ in top()), 1)
+    """All programs together, and the largest one of another user."""
+    all = top()
+    return round(sum(gb for gb, _, _ in all), 1), round(max((gb for gb, _, other in all if other), default=0), 1)
 
 
 def largest(rows):
     """The 3 programs beside the sessions that hold most. The rows count too little for those of macOS, so top is asked for them."""
     hold = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in rows.items() if k.startswith("app:")}
+    others = {name for name in hold if rows["app:" + name].get("not_ours")}
     try:
-        for gb, name in top():
-            if rows.get("app:" + name, {}).get("not_ours"):
-                hold[name] = max(hold[name], gb)
+        for gb, name, other in top():
+            if other and (name in others or name not in hold):  # also one that the rows leave out as too small
+                others.add(name)
+                hold[name] = max(hold.get(name, 0), gb)
     except (OSError, subprocess.TimeoutExpired):
         pass
     most, system = [], ["another system program", "another system program", "the largest system program"]
     for name, gb in sorted(hold.items(), key=lambda x: -x[1])[:3]:  # a program of macOS or of an administrator goes without its name, since these words can end up in a repository
-        most.append((system.pop() if rows.get("app:" + name, {}).get("not_ours") else name, gb))
+        most.append((system.pop() if name in others else name, gb))
     return most
 
 
@@ -207,7 +219,7 @@ def words(why, r, warned):
     held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done." if level() == "120 1" else "so no new run of ph heavy begins for now. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
-    first = {"hold": f"macOS has warned of memory for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
+    first = {"hold": f"the largest system program has had {SYSTEM} GB or more for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
              "critical": "for macOS memory is critical, so ph heavy lets nothing begin."}[why]
     most = ", ".join([f"all sessions {sum(rows.values()):.1f} GB"] + [f"{k} {gb:.1f} GB" for k, gb in r["largest"]])
     return f"From the guard of the Mac: {first} Most memory: {most}." + (" Resting, and could be closed: " + ", ".join(f"{k} {gb:.1f} GB" for k, gb in rest) + "." if rest else "")
@@ -260,7 +272,7 @@ def blind(rules, r):
     n = rules.blind = rules.blind + 1 if "error" in r else 0
     if not n:
         rules.told.discard("blind")
-    if n == 5:  # nobody knows whether macOS still warns
+    if n == 5:  # nobody knows whether memory is still short
         rules.over()
     if n >= 5 and rules.due("blind", r["t"]):
         came = tell(f"From the guard of the Mac: it has seen nothing for {n} minutes ({r['error']}). Until it sees again it neither holds runs nor warns.")
@@ -305,7 +317,7 @@ def trial(s, r):
     if own is not None:  # it begins at 0 again in a new process
         s["own"] += own - s["last"] if s["last"] is not None and own >= s["last"] else 0
         s["last"] = own
-    s["warned"] = s.get("warned", 0) + (r.get("pressure", 1) >= 2)
+    s["warned"] = s.get("warned", 0) + short(r)
     if holds():
         s["held"] += 1
         if s["holds"] and r["t"] - s["holds"][-1][1] < 90:
@@ -323,8 +335,8 @@ def result(s):
     clock = lambda t: time.strftime("%H:%M", time.gmtime(t))
     return " ".join((
         f"From the guard of the Mac: its trial is over after {s['minutes']} minutes, ended by {s['why']}.",
-        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since macOS warned of memory." if s["holds"] else f"macOS warned of memory in {s['warned']} minutes, but the guard could hold no run: somebody else's calm stood there, or its own couldn't be written."
-        if s["warned"] else "macOS never warned of memory, so it held no run, and the trial says nothing of the hold.",
+        "It held new runs " + ", ".join(f"from {clock(a)} to {clock(b)}" for a, b in s["holds"]) + ", since memory was short." if s["holds"] else f"Memory was short in {s['warned']} minutes, but the guard could hold no run: somebody else's calm stood there, or its own couldn't be written."
+        if s["warned"] else "Memory was never short, so it held no run, and the trial says nothing of the hold.",
         "It wrote to you " + ", ".join(f"at {clock(t)} ({why})" for t, why in s["said"]) + "." if s["said"] else "It wrote nothing to you.",
         f"Its cost: {100 * s['own'] / max(1, 60 * (s['minutes'] - 1)):.1f}% of 1 core and {s['mb']} MB.",
         "From now on it only records. phtop reads the record and says whether each was right."))
@@ -356,7 +368,7 @@ def main():
     one = open(DATA + "/guard.lock", "w")
     fcntl.flock(one, fcntl.LOCK_EX)  # one guard at a time: a second one waits here until the first is gone
     import measure
-    rules, held, s, day, saved = Rules(remembered()), None, state(), "", True
+    rules, held, system, s, day, saved = Rules(remembered()), None, 0, state(), "", True
     rules.held = bool(ours()) or rules.warned is not None  # one that died while it held goes on, and lets go
     if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes
         rules.since = time.time() - LONG - 60
@@ -371,12 +383,17 @@ def main():
                 if ours():  # switched off while it held
                     free()
             if "error" not in r:
-                r["connect"] = connect()
+                r["connect"], failed = connect(), None
+                if n % LOOK == 0:
+                    try:
+                        held, system = held_gb()
+                    except Exception as e:  # an old size would hold for as long as top fails. What macOS says still counts
+                        system, failed = 0, type(e).__name__
+                r["held"], r["system"] = held, system
                 if may:
                     r["did"] = act(rules, r)
-                r["held"] = held  # the last one, if top fails
-                if n % 5 == 0:
-                    r["held"] = held = held_gb()
+                if failed:
+                    r["error"] = failed
         except Exception as e:  # one bad minute is written down, and the next one counts
             r["error"] = type(e).__name__
         if may:

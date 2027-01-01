@@ -19,7 +19,7 @@ CALM = (os.environ.get("HEAVY_DIR") or DIR + "/heavy") + "/calm"
 TELL = [os.environ["GUARD_TELL"]] if os.environ.get("GUARD_TELL") else [PH, "tell", "phantom"]
 SLOW, HOLD = 2.0, 600  # seconds to connect, seconds that a hold lasts
 NEAR, LONG, HOUR = 300, 300, 3600  # with fewer seconds left a hold is written anew; after LONG 1 run at a time may go, and the phantom hears of it. Nothing is said twice in an HOUR
-IDLE = 40  # percent of the processor that ph heavy wants idle, as it does by itself
+ONE = "9999 1"  # the first words of calm in a long hold: 1 run at a time, and at any load, since memory is short and not the processor
 TRIAL = {"minutes": 60, "held": 15}  # what ends a trial, whichever comes first
 KEEP = 14  # days of its own numbers
 ASKED = ("github.com", "api.anthropic.com")  # sessions talk to both all day. Only the connection is made, nothing is sent
@@ -176,7 +176,7 @@ def look():
 def hold(until, long=False):
     """The file calm for ph heavy: nothing begins until then, or 1 run at a time in a long hold, which would stop all work. One that somebody else wrote stays as it is until its time is over. It gets its
     name when its words are in it: a half one would count as somebody else's for good."""
-    now, first = look(), "120 1" if long else "0 1"
+    now, first = look(), ONE if long else "0 1"
     if now == "holds" and level() != first:
         now = "anew"
     if now in ("stays", "holds"):
@@ -184,7 +184,7 @@ def hold(until, long=False):
     new = CALM + ".guard"
     try:
         with open(new, "w") as h:
-            h.write(f"{first} {IDLE} {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
+            h.write(f"{first} {time.strftime('%H:%MZ', time.gmtime(until))} {MARK}\n")
         if now == "anew" and look() in ("anew", "holds"):
             os.replace(new, CALM)
         else:
@@ -216,7 +216,7 @@ def free():
 
 def words(why, r, warned):
     """1 line for the phantom."""
-    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done." if level() == "120 1" else "so no new run of ph heavy begins for now. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
+    held = {True: "so new runs of ph heavy go 1 at a time. Nothing has to be done." if level() == ONE else "so no new run of ph heavy begins for now. Nothing has to be done.", False: "and the file calm is somebody else's, which decides about new runs of ph heavy. Nothing has to be done."}.get(ours(), "but the guard couldn't hold new runs of ph heavy.")
     rows = {k.split(":", 1)[1]: v["mb"] / 1024 for k, v in r.get("rows", {}).items() if k.startswith("pane:")}
     rest = sorted((x for x in rows.items() if x[0] in r.get("resting", [])), key=lambda x: -x[1])[:5]
     first = {"hold": f"the largest system program has had {SYSTEM} GB or more for {(r['t'] - (warned or r['t'])) / 60:.0f} minutes, {held}",
@@ -370,7 +370,7 @@ def main():
     import measure
     rules, held, system, s, day, saved = Rules(remembered()), None, 0, state(), "", True
     rules.held = bool(ours()) or rules.warned is not None  # one that died while it held goes on, and lets go
-    if holds() and level() == "120 1":  # in a long hold 1 run at a time still goes
+    if holds() and level() == ONE:  # in a long hold 1 run at a time still goes
         rules.since = time.time() - LONG - 60
     elif holds():  # its 5 minutes go on, and do not begin anew
         rules.since = time.time() + left() - LONG - SPARE

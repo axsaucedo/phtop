@@ -286,10 +286,10 @@ if PART == "--quick":
         [guard.act(tells, minute(t=start + 60 * i, system=28)) for i in range(n)]
         text = open(calm).read()
         os.remove(calm)
-        return text.split()[:2] + [w for w in text.split() if w.startswith("+")]  # ph heavy would take a word it does not know for a name
+        return text.split()[:2] + [w for w in text.split()[2:] if w.isdigit()]  # a number there would ask for an idle processor
 
 
-    ok("in the first 5 minutes nothing may begin, after them 1 at a time", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["120", "1"]], [words_of_calm(5), words_of_calm(6)])
+    ok("in the first 5 minutes nothing may begin, after them 1 at a time", [words_of_calm(5), words_of_calm(6)] == [["0", "1"], ["9999", "1"]], [words_of_calm(5), words_of_calm(6)])
 
     # It says who holds the memory, also a program of macOS for which the rows count too little
     with open(X + "/top", "w") as h:
@@ -415,7 +415,7 @@ if PART == "--quick":
     [guard.act(tells, minute(t=start + 60 * i, system=0 if i == 5 else 28)) for i in range(6)]
     ok("in a quiet 5th minute it doesn't say that 1 run may go", heard()[said:] == [], heard()[said:])
     guard.act(tells, minute(t=start + 60 * 6, system=28))
-    ok("but in the next one without memory, and so it is", len(heard()) == said + 1 and guard.level() == "120 1", heard()[said:])
+    ok("but in the next one without memory, and so it is", len(heard()) == said + 1 and guard.level() == guard.ONE, heard()[said:])
     guard.free()
 
     # A restart in a long hold doesn't stop all work for another 5 minutes
@@ -423,7 +423,7 @@ if PART == "--quick":
     whole(D, "o" + "w" * 7)
     was = guard.level()
     said = whole(D, "ww")
-    ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == ("120 1", "120 1", []), (was, guard.level(), said))
+    ok("after a restart in a long hold 1 run at a time still goes, and nothing is said again", (was, guard.level(), said) == (guard.ONE, guard.ONE, []), (was, guard.level(), said))
     guard.free()
 
     # What was said is known after a restart, and what didn't arrive isn't taken for said
@@ -451,13 +451,13 @@ if PART == "--quick":
     whole(D, "o" + "w" * 4)
     was = guard.level()
     whole(D, "ww", 5)
-    ok("a restart in the first 5 minutes doesn't begin them anew", (was, guard.level()) == ("0 1", "120 1"), (was, guard.level()))
+    ok("a restart in the first 5 minutes doesn't begin them anew", (was, guard.level()) == ("0 1", guard.ONE), (was, guard.level()))
     guard.free()
     start, tells = time.time(), guard.Rules()
     guard.act(tells, minute(t=start, system=28))
     ok("a guard that is gone stops all for 7 minutes at most", 300 < guard.left() <= 420, guard.left())
     did = [guard.act(tells, minute(t=start + 60 * i, system=28 if i < 5 else 0)) for i in range(1, 6)]
-    ok("a quiet 5th minute lets 1 run at a time go too", guard.level() == "120 1", (guard.level(), did))
+    ok("a quiet 5th minute lets 1 run at a time go too", guard.level() == guard.ONE, (guard.level(), did))
     [guard.act(tells, minute(t=start + 60 * i)) for i in (6, 7)]
     ok("and the 3rd quiet one all", not os.path.exists(calm))
     said, tells = len(heard()), guard.Rules()
@@ -526,7 +526,6 @@ if PART == "--late":
         os.remove(calm)
 
     # 5. In a long hold 1 run at a time goes
-    guard.IDLE = 0  # here the place counts, and not what else runs on the Mac
     guard.hold(time.time() + 600, True)
     one = subprocess.Popen([guard.PH, "heavy", "sleep", "20"], stdout=subprocess.DEVNULL, stderr=open(X + "/err-one", "w"))
     until = time.time() + 180
@@ -542,7 +541,6 @@ if PART == "--late":
     ok("and goes after it", came, err)
     one.wait()
     guard.free()
-    guard.IDLE = 40
 
     # 6. It comes back when its process is killed
     loop = subprocess.Popen(["/bin/sh", HERE + "/run.sh"], stderr=subprocess.DEVNULL, env={**os.environ, "GUARD_TELL": STANDIN}, start_new_session=True)

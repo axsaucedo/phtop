@@ -25,11 +25,9 @@ test-key: build ## the key of the plugin opens the screen, in a ph of its own
 test: ## the rules and the files, without the waits of the whole check. Under a minute
 	@mkdir -p tmp; $(PY) phtop/check.py --quick
 
-# Inside a run of ph heavy, what judges time waits until nothing else runs on this Mac. Anywhere else it just runs.
-BY_ITSELF := $(if $(HEAVY_HELD),env HEAVY_SUITE=1 ph heavy)
 test-all: ## everything before a merge: the guard with the real ph heavy, a stand-in phantom and a folder of its own. 3 parts of up to 3 minutes, which also go by themselves
 	@$(MAKE) --no-print-directory test
-	@$(BY_ITSELF) $(MAKE) --no-print-directory -j1 test-hold test-late
+	@$(MAKE) --no-print-directory -j1 test-hold test-late
 
 test-hold: ## a run that waits, and what the phantom hears
 	@mkdir -p tmp; $(PY) phtop/check.py --hold

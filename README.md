@@ -57,7 +57,7 @@ ph shows you what the plugin runs, and nothing of it starts before you press `y`
 | `space`, or a click | choose a program, or let it go |
 | `x` | end the chosen programs, after a question |
 | `f` | force those that didn't end, after another question |
-| `a` | choose a program with all that it started, or let them go |
+| `a` | choose a program with all that it started, or let them go. It shows the tree, and the search goes |
 | `esc` | let go of what is chosen, then of the search |
 | `?` | the keys |
 | `q`, `F10`, `ctrl+c` | close. The guard goes on |

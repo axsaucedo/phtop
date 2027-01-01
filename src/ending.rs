@@ -197,17 +197,15 @@ impl Ending {
         self.survivors.clear();
         let mut lines = vec!["Results after 3 seconds".into()];
         for (t, sent) in self.pending.take().unwrap().1 {
-            let state = if !sent {
-                "skipped"
-            } else {
-                match alive(t.key) {
-                    Some(true) => {
-                        self.survivors.push(t.clone());
-                        "stayed"
-                    }
-                    Some(false) => "ended",
-                    None => "unknown",
+            let state = match alive(t.key) {
+                // Also without a signal: a shell ends by itself once the program that it started has ended.
+                Some(false) => "ended",
+                _ if !sent => "skipped",
+                Some(true) => {
+                    self.survivors.push(t.clone());
+                    "stayed"
                 }
+                None => "unknown",
             };
             lines.push(format!("{state}  {}", t.label()));
         }
@@ -561,19 +559,18 @@ mod tests {
 
     #[test]
     fn only_delivered_survivors_can_be_forced_after_three_seconds() {
-        let batch = (2..=5).map(|pid| (Target { key: (pid, 10), ..target() }, pid != 5)).collect();
+        let batch = (2..=7).map(|pid| (Target { key: (pid, 10), ..target() }, pid < 5)).collect();
         let mut ending = Ending { pending: Some((Instant::now() + Duration::from_secs(3), batch)), survivors: vec![] };
         let mut app = App::new();
         ending.finish_with(&mut app, |_| panic!("too soon"));
         assert!(app.results.is_empty() && ending.survivors.is_empty());
         ending.pending.as_mut().unwrap().0 = Instant::now();
         ending.finish_with(&mut app, |(pid, _)| match pid {
-            2 => Some(false),
-            3 => Some(true),
-            4 => None,
-            _ => panic!("skipped"),
+            2 | 6 => Some(false),
+            3 | 5 => Some(true),
+            _ => None,
         });
-        for (i, text) in ["ended  2", "stayed  3", "unknown  4", "skipped  5"].iter().enumerate() {
+        for (i, text) in ["ended  2", "stayed  3", "unknown  4", "skipped  5", "ended  6", "skipped  7"].iter().enumerate() {
             assert!(app.results[i + 1].starts_with(text));
         }
         assert_eq!(ending.survivors.iter().map(|t| t.key).collect::<Vec<_>>(), [(3, 10)]);
